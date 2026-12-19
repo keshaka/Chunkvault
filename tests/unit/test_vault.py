@@ -133,3 +133,15 @@ def test_status(vault: Vault, accounts: Accounts) -> None:
 def test_disconnected_account_is_unhealthy(engine: Engine, vault: Vault) -> None:
     vault.refresh_accounts()
     assert not any(a.healthy for a in Vault(engine, {}, 0).refresh_accounts())
+
+
+def test_reports_progress(vault: Vault) -> None:
+    uploaded: list[tuple[int, int]] = []
+    received: list[tuple[int, int]] = []
+    file = vault.upload(
+        io.BytesIO(bytes(90_000)), "f", 2, progress=lambda *args: uploaded.append(args)
+    )
+    vault.download(file, io.BytesIO(), progress=lambda *args: received.append(args))
+    assert uploaded == sorted(uploaded)
+    assert uploaded[-1] == (180_000, 180_000)
+    assert received[-1] == (90_000, 90_000)
