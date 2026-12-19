@@ -1,0 +1,13 @@
+# Copy to config.yaml. Environment variables (CHUNKVAULT_<NAME>) take precedence.
+
+# How files are placed across accounts.
+placement_strategy: best_fit
+
+# Default number of copies, each in a different Google account.
+replication_factor: 2
+
+# Space always left free in every account (it is shared with Gmail and Photos).
+safety_margin: 200MiB
+
+# SQLite for local use; postgresql+psycopg://... in Docker and Kubernetes.
+database_url: sqlite:///data/chunkvault.db
