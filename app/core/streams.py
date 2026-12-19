@@ -2,8 +2,9 @@
 
 import hashlib
 import os
-from collections.abc import Iterator
-from typing import BinaryIO
+from collections.abc import Callable, Iterator
+
+from app.backends.base import ReadableStream
 
 BLOCK_SIZE = 1024 * 1024
 
@@ -11,14 +12,22 @@ BLOCK_SIZE = 1024 * 1024
 class StreamSlice:
     """A read-only window onto part of a seekable file.
 
-    It is seekable so a backend can rewind and resume an interrupted upload.
+    It is seekable so a backend can rewind and resume an interrupted upload. `on_read` is
+    told the position after each read, which serves as upload progress.
     """
 
-    def __init__(self, source: BinaryIO, offset: int, size: int) -> None:
+    def __init__(
+        self,
+        source: ReadableStream,
+        offset: int,
+        size: int,
+        on_read: Callable[[int], None] | None = None,
+    ) -> None:
         self._source = source
         self._offset = offset
         self._size = size
         self._position = 0
+        self._on_read = on_read
 
     def read(self, size: int = -1, /) -> bytes:
         left = self._size - self._position
@@ -28,6 +37,8 @@ class StreamSlice:
         self._source.seek(self._offset + self._position)
         block = self._source.read(wanted)
         self._position += len(block)
+        if self._on_read:
+            self._on_read(self._position)
         return block
 
     def seek(self, offset: int, whence: int = os.SEEK_SET, /) -> int:

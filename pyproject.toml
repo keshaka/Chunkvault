@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.13",
+    "google-api-python-client>=2.140",
+    "google-auth-httplib2>=0.2",
+    "google-auth-oauthlib>=1.2",
     "pydantic>=2.7",
     "pydantic-settings[yaml]>=2.4",
     "rich>=13",
@@ -38,7 +41,11 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["app", "tests"]
+files = ["app", "scripts", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["google_auth_httplib2", "google_auth_oauthlib.*", "googleapiclient.*", "httplib2.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

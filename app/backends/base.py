@@ -26,6 +26,15 @@ class ObjectNotFoundError(BackendError):
     """The object does not exist in the account."""
 
 
+class AuthError(BackendError):
+    """The account's sign-in is no longer valid and the user has to renew it."""
+
+    def __init__(self, account: str, problem: str) -> None:
+        super().__init__(
+            f"cannot sign in to {account}: {problem}. Run: chunkvault connect-gdrive {account}"
+        )
+
+
 class ReadableStream(Protocol):
     def read(self, size: int = -1, /) -> bytes: ...
 
