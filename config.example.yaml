@@ -9,5 +9,12 @@ replication_factor: 2
 # Space always left free in every account (it is shared with Gmail and Photos).
 safety_margin: 200MiB
 
+# OAuth client downloaded from Google Cloud, and where account tokens are kept.
+credentials_file: credentials.json
+token_dir: tokens
+
+# Folder created in each Google Drive to hold the stored objects.
+drive_folder: chunkvault-data
+
 # SQLite for local use; postgresql+psycopg://... in Docker and Kubernetes.
 database_url: sqlite:///data/chunkvault.db

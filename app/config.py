@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     placement_strategy: Literal["best_fit"] = "best_fit"
     replication_factor: int = Field(default=2, ge=1)
     safety_margin: ByteSize = Field(default=ByteSize(200 * MIB), ge=0)
+    credentials_file: Path = Path("credentials.json")
+    token_dir: Path = Path("tokens")
+    drive_folder: str = Field(default="chunkvault-data", min_length=1)
     database_url: str = "sqlite:///data/chunkvault.db"
 
     @classmethod
