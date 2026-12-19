@@ -43,3 +43,6 @@ files = ["app", "tests"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
+
+[tool.setuptools.package-data]
+app = ["migrations/*.mako"]
