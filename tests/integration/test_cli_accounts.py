@@ -98,17 +98,28 @@ def test_expired_sign_in_is_reported(google: dict[str, FakeDriveApi]) -> None:
     assert "unavailable" in run("accounts")
 
 
-def test_disconnect_protects_the_only_copy() -> None:
+def test_disconnect_protects_the_only_copy(google: dict[str, FakeDriveApi]) -> None:
     for name in ("a", "b"):
         run("connect-gdrive", name)
+    google["b"].limit = 0
     data = upload(1000, "--replicas", "1")
-    assert "file.bin" in run("disconnect-gdrive", "a", code=1)
+    assert "Use --force" in run("disconnect-gdrive", "a", code=1)
     run("disconnect-gdrive", "b")
     assert "b@example.com" not in run("accounts")
 
     run("disconnect-gdrive", "a", "--force")
     assert "not connected" in run("accounts")
     run("connect-gdrive", "a")
+    run("download", "file.bin", "-o", "copy.bin")
+    assert Path("copy.bin").read_bytes() == data
+
+
+def test_disconnect_moves_files_to_another_account() -> None:
+    for name in ("a", "b"):
+        run("connect-gdrive", name)
+    data = upload(1000, "--replicas", "1")
+    assert "Copies created: 1" in run("disconnect-gdrive", "a")
+    assert "a@example.com" not in run("accounts")
     run("download", "file.bin", "-o", "copy.bin")
     assert Path("copy.bin").read_bytes() == data
 

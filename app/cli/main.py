@@ -4,11 +4,12 @@ import logging
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
-from pydantic import ByteSize
+from pydantic import ByteSize, ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TransferSpeedColumn
@@ -18,16 +19,34 @@ from app.backends.base import BackendError, StorageBackend
 from app.backends.gdrive import GoogleDriveBackend
 from app.backends.google_auth import TokenStore, sign_in
 from app.config import Settings
+from app.core.backup import backup_metadata, restore_metadata
+from app.core.crypto import generate_key
 from app.core.database import connect
-from app.core.models import Account
-from app.core.placement import InsufficientSpaceError
+from app.core.models import Account, File
+from app.core.placement import InsufficientSpaceError, Strategy
+from app.core.repair import RepairReport, delete_orphans, find_orphans, repair
 from app.core.vault import Progress as ProgressCallback
 from app.core.vault import Vault, VaultError
 
-app = typer.Typer(no_args_is_help=True, help="One virtual drive over many Google accounts.")
+app = typer.Typer(
+    no_args_is_help=True,
+    help="One virtual drive over many Google accounts.",
+    pretty_exceptions_show_locals=False,  # they could contain the encryption key
+)
 console = Console()
 
 FileRef = Annotated[str, typer.Argument(help="File name, ID, or the start of an ID.")]
+
+
+def load_settings() -> Settings:
+    try:
+        return Settings()
+    except ValidationError as error:
+        problems = [
+            f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+            for item in error.errors()
+        ]
+        fail("invalid configuration. " + "; ".join(problems))
 
 
 def load_backends(settings: Settings) -> dict[str, StorageBackend]:
@@ -49,17 +68,23 @@ def is_interactive() -> bool:
 
 @contextmanager
 def open_vault(settings: Settings | None = None) -> Iterator[Vault]:
-    settings = settings or Settings()
+    settings = settings or load_settings()
     engine = connect(settings.database_url)
     try:
-        yield Vault(engine, load_backends(settings), settings.safety_margin)
+        yield Vault(
+            engine,
+            load_backends(settings),
+            settings.safety_margin,
+            chunk_size=settings.chunk_size,
+            key=settings.key(),
+        )
     except VaultError as error:
         fail(str(error))
     finally:
         engine.dispose()
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     typer.secho(f"Error: {message}", fg="red", err=True)
     raise typer.Exit(1)
 
@@ -86,14 +111,39 @@ def upload(
     accept_fewer: Annotated[
         bool, typer.Option("--accept-fewer", help="Store fewer copies without asking.")
     ] = False,
+    encrypt: Annotated[
+        bool | None,
+        typer.Option("--encrypt/--no-encrypt", help="Encrypt before uploading. Asks if omitted."),
+    ] = None,
+    strategy: Annotated[
+        Strategy | None, typer.Option(help="Overrides the configured placement strategy.")
+    ] = None,
 ) -> None:
     """Store a file."""
-    settings = Settings()
+    settings = load_settings()
     wanted = replicas or _ask_replicas(settings.replication_factor)
+    if encrypt is None:
+        encrypt = settings.encrypt_by_default
+        if is_interactive():
+            encrypt = typer.confirm("Encrypt this file?", default=encrypt)
+
     with open_vault(settings) as vault, path.open("rb") as source:
-        try:
+        before = path.stat()
+
+        def store(copies: int) -> File:
             with progress_bar("Uploading") as progress:
-                file = vault.upload(source, path.name, wanted, progress=progress)
+                return vault.upload(
+                    source,
+                    path.name,
+                    copies,
+                    desired_replicas=wanted,
+                    encrypt=encrypt,
+                    strategy=strategy or settings.placement_strategy,
+                    progress=progress,
+                )
+
+        try:
+            file = store(wanted)
         except InsufficientSpaceError as error:
             possible = error.possible_replicas
             if not possible:
@@ -106,14 +156,16 @@ def upload(
                 fail(f"nothing was stored. Use --accept-fewer or --replicas {possible}.")
             if not accept_fewer:
                 typer.confirm(f"Store {possible} instead?", abort=True)
-            with progress_bar("Uploading") as progress:
-                file = vault.upload(
-                    source, path.name, possible, desired_replicas=wanted, progress=progress
-                )
+            file = store(possible)
+        after = path.stat()
+        if (after.st_mtime_ns, after.st_size) != (before.st_mtime_ns, before.st_size):
+            vault.delete(file)
+            fail(f"{path.name} changed while it was being uploaded. Please try again.")
     parts = len(file.segments)
     typer.echo(
         f"Stored {file.name} as {file.id[:8]}: "
         f"{'whole' if parts == 1 else f'split into {parts} parts'}, "
+        f"{'encrypted, ' if file.encrypted else ''}"
         f"{file.copies} of {file.replication_factor} copies."
     )
 
@@ -157,7 +209,7 @@ def download(
 @app.command("list")
 def list_files() -> None:
     """Show stored files, newest first."""
-    table = Table("ID", "Name", "Size", "Copies", "Parts", "Accounts")
+    table = Table("ID", "Name", "Size", "Encrypted", "Copies", "Parts", "Accounts")
     with open_vault() as vault:
         for file in vault.list_files():
             accounts = {loc.account_name for seg in file.segments for loc in seg.locations}
@@ -165,6 +217,7 @@ def list_files() -> None:
                 file.id[:8],
                 escape(file.name),
                 human(file.size),
+                "yes" if file.encrypted else "no",
                 f"{file.copies}/{file.replication_factor}",
                 str(len(file.segments)),
                 escape(", ".join(sorted(accounts))),
@@ -199,6 +252,11 @@ def status() -> None:
     free = sum(max(0, account.quota_limit - account.quota_used) for account in healthy)
     typer.echo(f"Pool: {human(free)} free of {human(total)}")
     typer.echo(f"Files: {result.whole_files} whole, {result.split_files} split")
+    if result.files_needing_repair:
+        typer.echo(
+            f"{result.files_needing_repair} file(s) have too few reachable copies. "
+            "Run: chunkvault repair"
+        )
 
 
 @app.command()
@@ -240,7 +298,7 @@ def connect_gdrive(
     ] = "localhost",
 ) -> None:
     """Connect a Google account, or sign in to it again."""
-    settings = Settings()
+    settings = load_settings()
     tokens = TokenStore(settings.token_dir)
     try:
         token_path = tokens.path(name)
@@ -272,14 +330,17 @@ def connect_gdrive(
 def disconnect_gdrive(
     name: str,
     force: Annotated[
-        bool, typer.Option("--force", help="Disconnect even if files become unreadable.")
+        bool, typer.Option("--force", help="Disconnect at once, even if files become unreadable.")
     ] = False,
 ) -> None:
-    """Disconnect a Google account. Its objects stay in Drive."""
-    settings = Settings()
+    """Copy files elsewhere, then disconnect a Google account. Its objects stay in Drive."""
+    settings = load_settings()
     with open_vault(settings) as vault:
         if not vault.is_connected(name):
             fail(f"{name} is not connected.")
+        if not force:
+            with progress_bar("Copying files to other accounts") as progress:
+                _print_repair(repair(vault, without=name, progress=progress))
         lost = vault.files_lost_without(name)
         if lost and not force:
             names = ", ".join(file.name for file in lost[:5]) + (", ..." if lost[5:] else "")
@@ -290,6 +351,97 @@ def disconnect_gdrive(
         TokenStore(settings.token_dir).remove(name)
         vault.forget_account(name)
     typer.echo(f"Disconnected {name}. You can connect the same Google account again later.")
+
+
+@app.command("repair")
+def repair_files(
+    verify: Annotated[
+        bool, typer.Option("--verify", help="Also download every copy and check it. Slow.")
+    ] = False,
+) -> None:
+    """Replace missing or damaged copies."""
+    with open_vault() as vault:
+        with progress_bar("Repairing") as progress:
+            report = repair(vault, verify=verify, progress=progress)
+        _print_repair(report)
+    if report.incomplete or report.unreadable:
+        raise typer.Exit(1)
+
+
+def _print_repair(report: RepairReport) -> None:
+    typer.echo(f"Copies created: {report.copies_created}")
+    if report.incomplete:
+        typer.echo(
+            f"Still short of copies (not enough accounts or space): {', '.join(report.incomplete)}"
+        )
+    if report.unreadable:
+        typer.echo(f"No good copy reachable: {', '.join(report.unreadable)}")
+
+
+@app.command("cleanup-orphans")
+def cleanup_orphans(
+    min_age_hours: Annotated[
+        int, typer.Option(min=0, help="Skip newer objects; an upload may still be using them.")
+    ] = 24,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask.")] = False,
+) -> None:
+    """Delete stored objects that belong to no file, such as failed uploads."""
+    with open_vault() as vault:
+        orphans = find_orphans(vault, timedelta(hours=min_age_hours))
+        if not orphans:
+            typer.echo("No orphans found.")
+            return
+        table = Table("Account", "Object", "Size", "Created")
+        for orphan in orphans:
+            item = orphan.object
+            created = f"{item.created:%Y-%m-%d %H:%M}"
+            table.add_row(escape(orphan.account), escape(item.name), human(item.size), created)
+        console.print(table)
+        if not yes:
+            typer.confirm(f"Permanently delete these {len(orphans)} objects?", abort=True)
+        typer.echo(f"Deleted {delete_orphans(vault, orphans)} of {len(orphans)} objects.")
+
+
+@app.command("generate-key")
+def generate_encryption_key() -> None:
+    """Create the encryption key and save it in .env."""
+    if load_settings().encryption_key:
+        fail("a key is already set. Replacing it would make existing encrypted files unreadable.")
+    env_file = Path(".env")
+    existing = env_file.read_text(encoding="utf-8") if env_file.exists() else ""
+    if existing and not existing.endswith("\n"):
+        existing += "\n"
+    env_file.write_text(f"{existing}CHUNKVAULT_ENCRYPTION_KEY={generate_key()}\n", encoding="utf-8")
+    typer.echo(f"Saved a new key in {env_file.resolve()}.")
+    typer.echo("Keep a copy somewhere safe, such as a password manager. Without it, encrypted")
+    typer.echo("files and metadata backups are lost for good.")
+
+
+@app.command("backup-metadata")
+def backup_index() -> None:
+    """Store an encrypted copy of the file index in Drive."""
+    settings = load_settings()
+    with open_vault(settings) as vault:
+        stored = backup_metadata(
+            vault, settings.replication_factor, settings.metadata_backups_to_keep
+        )
+    typer.echo(f"Backed up the file index to: {', '.join(stored)}.")
+
+
+@app.command("restore-metadata")
+def restore_index(
+    force: Annotated[
+        bool, typer.Option("--force", help="Replace an index that already lists files.")
+    ] = False,
+) -> None:
+    """Rebuild the file index from the newest backup in Drive."""
+    with open_vault() as vault:
+        created, count = restore_metadata(vault, overwrite=force)
+    typer.echo(f"Restored {count} file(s) from the backup of {created:%Y-%m-%d %H:%M} UTC.")
+    typer.echo(
+        "Files uploaded after that are not listed. Do not run cleanup-orphans if you still "
+        "need them: it would delete their data."
+    )
 
 
 if __name__ == "__main__":
