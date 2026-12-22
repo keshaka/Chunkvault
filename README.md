@@ -3,9 +3,12 @@
 Pools several Google Drive accounts into one virtual drive. Files are stored whole in one
 account whenever possible and split only when no single account has room.
 
-**Status: phase 4 of 9.** A CLI and a web API store files in real Google Drive accounts, with
-replicas, repair, encryption, thumbnails and video seeking. The web interface and deployment come
-in later phases.
+**Status: phase 5 of 9.** A CLI and a web API store files in real Google Drive accounts, with
+replicas, repair, encryption, thumbnails and video seeking. Docker Compose runs the API with
+PostgreSQL, Prometheus and Grafana. The web interface comes next.
+
+To look around without any Google account, start the
+[demo stack](#demo-without-google-accounts).
 
 ## Install
 
@@ -147,9 +150,79 @@ folder synced by OneDrive or similar, set `cache_dir` to a folder outside it.
 
 Logs are JSON, one line per request, with the ID that is also sent back as `X-Request-ID`.
 
+## Run with Docker Compose
+
+This runs the API, PostgreSQL, Prometheus and Grafana. It needs `credentials.json` from the
+[Google Cloud setup](#google-cloud-setup), but no Python on your computer.
+
+1. Create the settings file and the folder for tokens. Skip a line if you already have the file or
+   folder.
+
+   ```powershell
+   Copy-Item .env.example .env
+   mkdir tokens
+   ```
+
+2. In `.env`, choose values for `POSTGRES_PASSWORD` and `GRAFANA_PASSWORD`. If it has no
+   encryption key yet, create one, paste the printed line into `.env`, and keep a copy in a
+   password manager:
+
+   ```powershell
+   docker compose run --rm --no-deps api generate-key --print
+   ```
+
+3. Start everything:
+
+   ```powershell
+   docker compose up -d --build
+   ```
+
+4. Connect each Google account. Open the printed link in your browser. It returns to port 8765 on
+   this computer, which the command passes on to the container.
+
+   ```powershell
+   docker compose run --rm -p 127.0.0.1:8765:8765 api connect-gdrive personal --no-browser --port 8765 --bind 0.0.0.0
+   ```
+
+   The running API notices new accounts within a minute. Accounts already in `tokens/` are used
+   right away.
+
+| Service | Address |
+| --- | --- |
+| API | <http://localhost:8001/docs> |
+| Grafana, user `admin` | <http://localhost:3000> |
+| Prometheus | <http://localhost:9090> |
+
+If a port is taken, set `API_PORT`, `GRAFANA_PORT` or `PROMETHEUS_PORT` in `.env`. All of them are
+only reachable from this computer. Other settings from `config.example.yaml` also go in `.env`, as
+`CHUNKVAULT_<NAME>`; `docker-compose.yml` lists the ones that are passed on.
+
+Every CLI command works in the container, for example `docker compose exec api chunkvault status`.
+
+**Files you uploaded without Docker** are listed in a different database. To move the list, run
+`chunkvault backup-metadata` on your computer, then
+`docker compose exec api chunkvault restore-metadata`. Both need the same encryption key. Use only
+one of the two from then on, as each would treat the other's newer files as orphans.
+
+`docker compose down` stops everything and keeps your data. **Adding `-v` deletes the database**
+with the list of your files, as well as metrics and Grafana settings.
+
+On Linux, the container must be able to write to `tokens/`. If your user ID is not 1000, set
+`CHUNKVAULT_UID` and `CHUNKVAULT_GID` in `.env` to the output of `id -u` and `id -g`. The same user
+must be able to read `credentials.json`.
+
 ## Demo without Google accounts
 
-The demo runs the real CLI on four small simulated accounts stored in `data/demo`:
+The whole stack, with four small simulated accounts and its own data:
+
+```powershell
+docker compose --env-file tests/demo.env up --build
+```
+
+The Grafana password is `demo`. Remove everything with
+`docker compose --env-file tests/demo.env down -v`.
+
+Or just the CLI and the API, without Docker. This keeps its data in `data/demo`:
 
 ```powershell
 python -m tests.demo status
@@ -196,6 +269,9 @@ accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
 
 ## Known limits
 
+- **The database password cannot be changed in `.env` alone.** PostgreSQL only reads `POSTGRES_PASSWORD` when its
+  volume is first created. Changing it in `.env` later locks the API out.
+
 - **Repair does not split parts further.** If a part fits in no other account as it is, repair
   reports the file as still short of copies.
 
@@ -208,6 +284,14 @@ accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
   git, but a folder synced by OneDrive or similar still uploads them.
 
 ## Design decisions
+
+- **One Alpine image holds the API and the CLI.** It includes ffmpeg, which is three times smaller
+  there than on Debian, and only the Drive part of Google's 100 MB of API descriptions. It is a
+  download of about 115 MB.
+- **Every container runs as a normal user** without extra Linux capabilities.
+- **Only listed files enter the image.** `.dockerignore` blocks everything else, so secrets cannot
+  slip in. Python packages are pinned by hash in `requirements.txt`.
+- **Migrations take a database lock**, so the server and a CLI command can start at once.
 
 - **Uploads reach the server's disk first.** The file must be hashed, and may be sent several
   times, before it is safe in Drive. The server needs that much temporary space.
@@ -255,6 +339,17 @@ ruff check .
 black --check .
 mypy
 ```
+
+The tests use SQLite. To run them on PostgreSQL as well:
+
+```powershell
+docker run -d --rm --name test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine
+$env:CHUNKVAULT_TEST_POSTGRES = "postgresql+psycopg://postgres:test@127.0.0.1:55432/postgres"
+pytest
+```
+
+After changing the dependencies in `pyproject.toml`, update the lock file with
+`uv pip compile pyproject.toml --extra postgres --universal --python-version 3.12 --generate-hashes --no-header -o requirements.txt`.
 
 After changing `app/core/models.py`, create a migration with
 `alembic revision --autogenerate -m "message"`. The app upgrades its database on start.
