@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     metadata_backups_to_keep: int = Field(default=7, ge=1)
     credentials_file: Path = Path("credentials.json")
     token_dir: Path = Path("tokens")
+    cache_dir: Path = Path("cache")
+    cache_size: ByteSize = Field(default=ByteSize(1024 * MIB), ge=0)
+    metadata_backup_hours: float = Field(default=24, ge=0)
+    allowed_hosts: list[str] = ["localhost", "127.0.0.1"]
     drive_folder: str = Field(default="chunkvault-data", min_length=1)
     database_url: str = "sqlite:///data/chunkvault.db"
 

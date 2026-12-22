@@ -49,6 +49,10 @@ def repair(
     return _Repair(vault, verify, without).run(progress)
 
 
+class _DeletedMeanwhileError(Exception):
+    pass
+
+
 class _Repair:
     def __init__(self, vault: Vault, verify: bool, without: str | None) -> None:
         self._vault = vault
@@ -75,7 +79,12 @@ class _Repair:
         total = sum(file.size for file in files)
         done = 0
         for file in files:
-            missing = [self._repair_segment(file, segment) for segment in file.segments]
+            try:
+                missing = [self._repair_segment(file, segment) for segment in file.segments]
+                if file.thumbnail and self._repair_segment(file, file.thumbnail.segment) is None:
+                    logger.warning("the thumbnail of %s has no good copy", file.id)
+            except _DeletedMeanwhileError:
+                missing = []
             if None in missing:
                 self._report.unreadable.append(file.name)
             elif any(missing):
@@ -148,7 +157,8 @@ class _Repair:
             if not fitting:
                 return
             _, target = min(fitting)
-            name = object_name(segment.id, file.name, file.encrypted)
+            label = "thumbnail.webp" if segment.index < 0 else file.name
+            name = object_name(segment.id, label, file.encrypted)
             try:
                 created[target] = self._vault.backends[target].put(
                     name, StreamSlice(content, 0, size), size
@@ -192,7 +202,7 @@ class _Repair:
             with self._vault.sessions.begin() as session:
                 stored = session.get(Segment, segment.id)
                 if stored is None:
-                    raise VaultError("a file was deleted while it was being repaired")
+                    raise _DeletedMeanwhileError
                 present = {location.account_name: location for location in stored.locations}
                 for name, location in present.items():
                     # Unreachable copies are only given up once enough others exist.

@@ -34,6 +34,10 @@ class Account(Base):
     quota_used: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
+# Marks the segment that holds a file's thumbnail instead of file data.
+THUMBNAIL_INDEX = -1
+
+
 class File(Base):
     __tablename__ = "files"
 
@@ -51,8 +55,18 @@ class File(Base):
     replication_factor: Mapped[int]
 
     segments: Mapped[list["Segment"]] = relationship(
-        order_by="Segment.index", cascade="all, delete-orphan", lazy="selectin"
+        primaryjoin="and_(File.id == Segment.file_id, Segment.index >= 0)",
+        order_by="Segment.index",
+        cascade="all, delete-orphan",
+        lazy="selectin",
     )
+    thumbnail: Mapped["Thumbnail | None"] = relationship(
+        cascade="all, delete-orphan", lazy="selectin"
+    )
+
+    @property
+    def all_segments(self) -> list["Segment"]:
+        return [*self.segments, *([self.thumbnail.segment] if self.thumbnail else [])]
 
     @property
     def copies(self) -> int:
@@ -85,3 +99,18 @@ class SegmentLocation(Base):
     )
     account_name: Mapped[str] = mapped_column(ForeignKey("accounts.name"), primary_key=True)
     drive_file_id: Mapped[str] = mapped_column(String(255))
+
+
+class Thumbnail(Base):
+    __tablename__ = "thumbnails"
+
+    file_id: Mapped[str] = mapped_column(
+        ForeignKey("files.id", ondelete="CASCADE"), primary_key=True
+    )
+    segment_id: Mapped[str] = mapped_column(ForeignKey("segments.id", ondelete="CASCADE"))
+    width: Mapped[int]
+    height: Mapped[int]
+
+    segment: Mapped[Segment] = relationship(
+        cascade="all, delete-orphan", single_parent=True, lazy="selectin"
+    )
