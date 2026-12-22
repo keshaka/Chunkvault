@@ -3,8 +3,8 @@
 Pools several Google Drive accounts into one virtual drive. Files are stored whole in one
 account whenever possible and split only when no single account has room.
 
-**Status: phase 2 of 9.** The CLI stores files in real Google Drive accounts. Repair,
-encryption, the web interface and deployment come in later phases.
+**Status: phase 3 of 9.** The CLI stores files in real Google Drive accounts, with replicas,
+repair, encryption and index backups. The web interface and deployment come in later phases.
 
 ## Install
 
@@ -44,8 +44,9 @@ two accounts to keep two copies of each file.
 To check that everything works, run `python scripts/smoke_test_real_drive.py`. It uploads, reads
 and deletes two small files (about 6 MB in total) in each account.
 
-`chunkvault disconnect-gdrive <name>` removes an account but leaves its objects in Drive. It
-refuses if files would become unreadable, unless you pass `--force`.
+`chunkvault disconnect-gdrive <name>` first copies files to your other accounts where needed,
+then removes the account. Its objects stay in Drive. It refuses if files would become unreadable,
+unless you pass `--force`, which also skips the copying.
 
 On a machine without a browser, fix the port and open the printed link elsewhere. The link
 redirects to `http://localhost:8765`, so that port must reach the machine running the command,
@@ -64,6 +65,43 @@ chunkvault download photo.jpg -o copy.jpg
 chunkvault status
 chunkvault delete photo.jpg
 ```
+
+`upload` asks whether to replicate and whether to encrypt. Set the default answers with
+`replication_factor` and `encrypt_by_default` in `config.yaml`, or answer up front with
+`--replicas N` and `--encrypt` or `--no-encrypt`.
+
+## Encryption
+
+```powershell
+chunkvault generate-key
+```
+
+This saves a random key in `.env`. **Keep a copy in a password manager.** Without the key,
+encrypted files and index backups cannot be recovered by anyone.
+
+Files are encrypted with AES-256-GCM before they leave your computer. Drive then sees only random
+object names and unreadable data. Files that are not encrypted keep their name in Drive.
+
+## Repair and maintenance
+
+| Command | What it does |
+| --- | --- |
+| `chunkvault repair` | Replaces copies that are missing or in unreachable accounts. |
+| `chunkvault repair --verify` | Also downloads every copy and checks it for corruption. |
+| `chunkvault cleanup-orphans` | Lists leftovers, such as failed uploads, and deletes them if you agree. |
+| `chunkvault backup-metadata` | Stores an encrypted copy of the file index in Drive. |
+| `chunkvault restore-metadata` | Rebuilds the index from the newest backup. |
+
+If an account only shows as unavailable because its sign-in expired, reconnect it before running
+`repair`. Otherwise its files are copied again for nothing.
+
+**Back up the index regularly.** It records which objects make up which file, so without it your
+files cannot be put back together. For now, run `backup-metadata` yourself or from a scheduler;
+the API service in phase 4 will do it on a schedule.
+
+To move to a new computer: install chunkvault, copy your `.env` and `credentials.json`, connect the
+same Google accounts, then run `restore-metadata`. Account names may differ, as accounts are
+recognised by email address.
 
 ## Demo without Google accounts
 
@@ -99,7 +137,22 @@ With one copy this gives the fewest possible parts. With several copies it picks
 two methods: a greedy fill, and a wrap-around layout that always works when the copies fit. The
 result is not guaranteed to be the minimum number of parts.
 
+### `striped`
+
+Cuts every file into chunks of `chunk_size` (8 MB by default) and deals them out across the
+accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
+
+| | `best_fit` | `striped` |
+| --- | --- | --- |
+| Most files are | whole | split |
+| Accounts needed to read a file | usually one | usually several |
+| Without replicas, a lost account damages | only the files it holds | most large files |
+| Space use across accounts | fills small accounts first | evenly spread |
+
 ## Known limits
+
+- **Repair does not split parts further.** If a part fits in no other account as it is, repair
+  reports the file as still short of copies.
 
 - **Sign-ins expire after 7 days** while the Google app is in "Testing" status. The account then
   shows as unavailable; run `connect-gdrive` with the same name to renew it.
@@ -111,6 +164,14 @@ result is not guaranteed to be the minimum number of parts.
 
 ## Design decisions
 
+- **Hashes cover the stored bytes.** Copies can be checked and repaired without the encryption key.
+- **Encryption works in 64 KB blocks**, each with its own nonce and with a separate key per part.
+  Any range can be decrypted on its own, which video seeking needs.
+- **Unreachable copies are kept on record until enough others exist**, so a failed repair never
+  leaves a file worse off.
+- **Orphan cleanup is cautious.** It skips objects younger than 24 hours, never touches index
+  backups, and refuses to run on an empty index.
+
 - **Uploads above 5 MB are resumable.** After a dropped connection, Drive reports how much
   arrived and the upload continues from there.
 - **Downloads are fetched in 8 MB ranges.** Memory use stays flat and a failure repeats only one
@@ -119,7 +180,7 @@ result is not guaranteed to be the minimum number of parts.
   accounts would then share the same fate.
 
 - **Metadata is written last.** A crash during an upload leaves unused objects in Drive, never a
-  listed file with missing data. Phase 3 adds a command to clean these up.
+  listed file with missing data. `cleanup-orphans` removes them.
 - **A failed account restarts the upload without it.** This repeats some work, but keeps the
   placement correct.
 - **Every read is verified.** A corrupt or unreachable copy falls back to a replica, and a
