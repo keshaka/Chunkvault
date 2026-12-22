@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from app.core.placement import InsufficientSpaceError, PlannedSegment, best_fit
+from app.core.placement import InsufficientSpaceError, PlannedSegment, best_fit, striped
 
 
 def check_plan(
@@ -102,3 +102,32 @@ def test_random_pools_always_give_valid_plans() -> None:
         planned += 1
         check_plan(plan, size, free, replicas, margin)
     assert planned > 500
+
+
+def test_striped_deals_chunks_out_in_turn() -> None:
+    plan = striped(250, {"a": 900, "b": 900, "c": 900}, 2, 0, chunk_size=100)
+    assert plan == [
+        PlannedSegment(0, 100, ("a", "b")),
+        PlannedSegment(100, 100, ("c", "a")),
+        PlannedSegment(200, 50, ("b", "c")),
+    ]
+
+
+def test_striped_skips_full_accounts_and_keeps_the_margin() -> None:
+    free = {"a": 110, "b": 500, "c": 50}
+    plan = striped(400, free, 1, 10, chunk_size=100)
+    check_plan(plan, 400, free, 1, 10)
+    assert [segment.accounts[0] for segment in plan] == ["a", "b", "b", "b"]
+
+
+def test_striped_handles_pools_where_taking_turns_gets_stuck() -> None:
+    free = {"a": 100, "b": 100, "c": 200}
+    plan = striped(200, free, 2, 0, chunk_size=100)
+    check_plan(plan, 200, free, 2)
+
+
+def test_striped_reports_how_many_copies_fit() -> None:
+    with pytest.raises(InsufficientSpaceError) as caught:
+        striped(300, {"a": 400, "b": 100}, 2, 0, chunk_size=100)
+    assert caught.value.possible_replicas == 1
+    assert striped(0, {"a": 0}, 1, 0, chunk_size=100) == [PlannedSegment(0, 0, ("a",))]

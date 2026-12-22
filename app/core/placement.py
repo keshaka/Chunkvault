@@ -3,6 +3,9 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import pairwise
+from typing import Literal
+
+Strategy = Literal["best_fit", "striped"]
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,50 @@ def best_fit(
     wrapped = _split_wrapped(size, usable, replicas)
     greedy = _split_greedy(size, usable, replicas)
     return greedy if greedy and len(greedy) <= len(wrapped) else wrapped
+
+
+def striped(
+    size: int, free_space: Mapping[str, int], replicas: int, safety_margin: int, chunk_size: int
+) -> list[PlannedSegment]:
+    """Cut the file into equal chunks and deal them out across the accounts in turn."""
+    if replicas < 1:
+        raise ValueError("replicas must be at least 1")
+    usable = {name: max(0, free - safety_margin) for name, free in free_space.items()}
+    plan = _deal(size, usable, replicas, chunk_size)
+    if plan is None:
+        possible = (r for r in range(replicas - 1, 0, -1) if _deal(size, usable, r, chunk_size))
+        raise InsufficientSpaceError(size, replicas, next(possible, 0))
+    return plan
+
+
+def _deal(
+    size: int, usable: Mapping[str, int], replicas: int, chunk_size: int
+) -> list[PlannedSegment] | None:
+    # Taking turns can use up small accounts too early. Preferring the account with the
+    # most room avoids that, so it is the second try.
+    in_turn = _deal_chunks(size, usable, replicas, chunk_size, take_turns=True)
+    return in_turn or _deal_chunks(size, usable, replicas, chunk_size, take_turns=False)
+
+
+def _deal_chunks(
+    size: int, usable: Mapping[str, int], replicas: int, chunk_size: int, take_turns: bool
+) -> list[PlannedSegment] | None:
+    remaining = dict(usable)
+    order = sorted(remaining)
+    plan = []
+    for offset in range(0, max(size, 1), chunk_size):
+        length = min(chunk_size, size - offset)
+        if not take_turns:
+            order.sort(key=lambda name: (-remaining[name], name))
+        chosen = [name for name in order if remaining[name] >= length][:replicas]
+        if len(chosen) < replicas:
+            return None
+        plan.append(PlannedSegment(offset, length, tuple(chosen)))
+        for name in chosen:
+            remaining[name] -= length
+        # Whoever was just used goes to the back of the queue.
+        order = [name for name in order if name not in chosen] + chosen
+    return plan
 
 
 def _fits(size: int, usable: Mapping[str, int], replicas: int) -> bool:
