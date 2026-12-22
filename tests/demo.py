@@ -21,8 +21,8 @@ def fake_accounts(settings: Settings) -> dict[str, StorageBackend]:
 
 
 if __name__ == "__main__":
-    os.environ["CHUNKVAULT_DATABASE_URL"] = f"sqlite:///{DEMO.as_posix()}/demo.db"
+    os.environ.setdefault("CHUNKVAULT_DATABASE_URL", f"sqlite:///{DEMO.as_posix()}/demo.db")
     os.environ["CHUNKVAULT_SAFETY_MARGIN"] = "1MiB"
-    os.environ["CHUNKVAULT_CACHE_DIR"] = str(DEMO / "cache")
+    os.environ.setdefault("CHUNKVAULT_CACHE_DIR", str(DEMO / "cache"))
     main.load_backends = fake_accounts
     main.app()

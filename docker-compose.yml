@@ -1,0 +1,101 @@
+# Needs credentials.json, a tokens folder and a .env file; see README.md.
+# Ports are only reachable from this computer, because there is no login yet.
+
+name: chunkvault
+
+x-defaults: &defaults
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+services:
+  api:
+    <<: *defaults
+    build: .
+    image: chunkvault-api
+    # On Linux, set these to the owner of the tokens folder (id -u and id -g).
+    user: "${CHUNKVAULT_UID:-1000}:${CHUNKVAULT_GID:-1000}"
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      CHUNKVAULT_DATABASE_URL: postgresql+psycopg://chunkvault@postgres/chunkvault
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      # Prometheus uses the name "api".
+      CHUNKVAULT_ALLOWED_HOSTS: '["localhost", "127.0.0.1", "api"]'
+      # Without a value here, these are passed on only if .env sets them.
+      CHUNKVAULT_ENCRYPTION_KEY:
+      CHUNKVAULT_ENCRYPT_BY_DEFAULT:
+      CHUNKVAULT_REPLICATION_FACTOR:
+      CHUNKVAULT_PLACEMENT_STRATEGY:
+      CHUNKVAULT_CHUNK_SIZE:
+      CHUNKVAULT_SAFETY_MARGIN:
+      CHUNKVAULT_CACHE_SIZE:
+      CHUNKVAULT_METADATA_BACKUP_HOURS:
+      CHUNKVAULT_METADATA_BACKUPS_TO_KEEP:
+      CHUNKVAULT_DRIVE_FOLDER:
+    ports: ["127.0.0.1:${API_PORT:-8001}:8000"]
+    volumes:
+      - type: bind
+        source: ./credentials.json
+        target: /run/secrets/credentials.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./tokens
+        target: /tokens
+        bind: {create_host_path: false}
+      - api-data:/data
+    stop_grace_period: 30s
+
+  postgres:
+    <<: *defaults
+    image: postgres:17-alpine
+    user: postgres
+    environment:
+      POSTGRES_USER: chunkvault
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      # Over TCP, because the temporary server used during setup only has a socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "chunkvault"]
+      interval: 5s
+      start_period: 30s
+      start_interval: 1s
+
+  prometheus:
+    <<: *defaults
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    <<: *defaults
+    image: grafana/grafana:12.1.0
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in .env}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/chunkvault.json
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  api-data:
+  postgres-data:
+  prometheus-data:
+  grafana-data:

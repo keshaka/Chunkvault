@@ -1,0 +1,14 @@
+# Replaces the Google accounts with simulated ones. See demo.env.
+# The project name keeps its data apart from the real stack's.
+
+name: chunkvault-demo
+
+services:
+  api:
+    entrypoint: [python, -m, tests.demo]
+    command: [serve, --host, 0.0.0.0]
+    environment:
+      PYTHONPATH: /demo
+    volumes: !override
+      - ./tests:/demo/tests:ro
+      - api-data:/data
