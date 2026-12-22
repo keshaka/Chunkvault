@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -30,6 +31,7 @@ class FakeDriveBackend(StorageBackend):
         self.largest_read = 0
         self._queued_errors: list[BackendError] = []
         self._put_error: BackendError | None = None
+        self._lock = threading.Lock()  # guards the folder listing and the names file
         root.mkdir(parents=True, exist_ok=True)
         self._names_file = root.with_name(f"{root.name}-names.json")
 
@@ -84,8 +86,9 @@ class FakeDriveBackend(StorageBackend):
         if remaining:
             path.unlink()
             raise BackendError(f"stream ended {remaining} bytes early")
-        names = self._names() | {remote_id: object_id}
-        self._names_file.write_text(json.dumps(names), encoding="utf-8")
+        with self._lock:
+            names = self._names() | {remote_id: object_id}
+            self._names_file.write_text(json.dumps(names), encoding="utf-8")
         return remote_id
 
     def get(self, remote_id: str, byte_range: ByteRange | None = None) -> Iterator[bytes]:
@@ -97,19 +100,22 @@ class FakeDriveBackend(StorageBackend):
 
     def delete(self, remote_id: str) -> None:
         self._check()
-        self._existing(remote_id).unlink()
+        with self._lock:
+            self._existing(remote_id).unlink()
 
     def list_objects(self) -> Iterator[StoredObject]:
         self._check()
-        names = self._names()
-        for path in sorted(self.root.iterdir()):
-            stat = path.stat()
+        with self._lock:
+            names = self._names()
+            stats = {path.name: path.stat() for path in sorted(self.root.iterdir())}
+        for remote_id, stat in stats.items():
             created = datetime.fromtimestamp(stat.st_mtime, UTC)
-            yield StoredObject(path.name, names.get(path.name, ""), stat.st_size, created)
+            yield StoredObject(remote_id, names.get(remote_id, ""), stat.st_size, created)
 
     def quota(self) -> Quota:
         self._check_available()
-        return Quota(self.limit, sum(p.stat().st_size for p in self.root.iterdir()))
+        with self._lock:
+            return Quota(self.limit, sum(p.stat().st_size for p in self.root.iterdir()))
 
     def health_check(self) -> bool:
         return self.available

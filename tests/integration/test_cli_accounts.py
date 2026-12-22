@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from app import bootstrap
 from app.backends.base import StorageBackend
 from app.backends.gdrive import GoogleDriveBackend
 from app.backends.google_auth import TokenStore
@@ -37,6 +38,7 @@ def google(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, FakeDri
         )
 
     monkeypatch.setattr(main, "GoogleDriveBackend", backend)
+    monkeypatch.setattr(bootstrap, "GoogleDriveBackend", backend)
     monkeypatch.setattr(main, "sign_in", lambda *_args, **_options: make_credentials())
     return apis
 
@@ -136,4 +138,4 @@ def test_disconnect_with_a_replica_elsewhere() -> None:
 
 def test_production_only_offers_google_accounts() -> None:
     run("connect-gdrive", "a")
-    assert list(main.load_backends(Settings())) == ["a"]
+    assert list(bootstrap.load_backends(Settings())) == ["a"]

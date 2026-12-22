@@ -5,6 +5,7 @@ would otherwise mean lost files.
 """
 
 import gzip
+import hashlib
 import io
 import json
 import logging
@@ -17,7 +18,7 @@ from sqlalchemy import DateTime, Table, delete, insert, select
 
 from app.backends.base import BackendError, StorageBackend, StoredObject
 from app.core.crypto import DecryptionError, Decryptor, EncryptedStream
-from app.core.models import Account, Base, File
+from app.core.models import Account, Base, File, SegmentLocation
 from app.core.vault import Vault, VaultError
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,32 @@ def restore_metadata(vault: Vault, overwrite: bool = False) -> tuple[datetime, i
     if all(isinstance(problem, DecryptionError) for problem in problems):
         raise VaultError("the encryption key does not match the backups")
     raise VaultError("no backup could be read")
+
+
+def latest_backup(vault: Vault) -> datetime | None:
+    """When the newest backup in any reachable account was made."""
+    names = []
+    for account, backend in vault.backends.items():
+        try:
+            names += [item.name for item in _backups(backend)[:1]]
+        except BackendError as error:
+            logger.warning("cannot search %s: %s", account, error)
+    if not names:
+        return None
+    stamp = max(names).removeprefix(BACKUP_PREFIX)
+    return datetime.strptime(stamp, "%Y%m%dT%H%M%S%fZ").replace(tzinfo=UTC)
+
+
+def index_fingerprint(vault: Vault) -> str | None:
+    """Changes whenever the stored files do. None if there are no files."""
+    with vault.sessions() as session:
+        ids = [
+            *session.scalars(select(File.id).order_by(File.id)),
+            *session.scalars(
+                select(SegmentLocation.drive_file_id).order_by(SegmentLocation.drive_file_id)
+            ),
+        ]
+    return hashlib.sha256("\n".join(ids).encode()).hexdigest() if ids else None
 
 
 def _backups(backend: StorageBackend) -> list[StoredObject]:

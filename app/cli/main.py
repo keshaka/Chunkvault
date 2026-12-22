@@ -9,15 +9,19 @@ from pathlib import Path
 from typing import Annotated, NoReturn
 
 import typer
+import uvicorn
 from pydantic import ByteSize, ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TransferSpeedColumn
 from rich.table import Table
 
-from app.backends.base import BackendError, StorageBackend
+from app.api.main import create_app
+from app.backends.base import BackendError
 from app.backends.gdrive import GoogleDriveBackend
 from app.backends.google_auth import TokenStore, sign_in
+from app.bootstrap import build_vault
+from app.bootstrap import load_backends as load_backends
 from app.config import Settings
 from app.core.backup import backup_metadata, restore_metadata
 from app.core.crypto import generate_key
@@ -25,8 +29,10 @@ from app.core.database import connect
 from app.core.models import Account, File
 from app.core.placement import InsufficientSpaceError, Strategy
 from app.core.repair import RepairReport, delete_orphans, find_orphans, repair
+from app.core.thumbnails import add_thumbnail
 from app.core.vault import Progress as ProgressCallback
 from app.core.vault import Vault, VaultError
+from app.observability import log_as_json
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -49,14 +55,6 @@ def load_settings() -> Settings:
         fail("invalid configuration. " + "; ".join(problems))
 
 
-def load_backends(settings: Settings) -> dict[str, StorageBackend]:
-    """Every account with a saved token."""
-    tokens = TokenStore(settings.token_dir)
-    return {
-        name: GoogleDriveBackend(name, tokens, settings.drive_folder) for name in tokens.names()
-    }
-
-
 @app.callback()
 def setup() -> None:
     logging.basicConfig(level=logging.WARNING, format="Warning: %(message)s")
@@ -71,13 +69,7 @@ def open_vault(settings: Settings | None = None) -> Iterator[Vault]:
     settings = settings or load_settings()
     engine = connect(settings.database_url)
     try:
-        yield Vault(
-            engine,
-            load_backends(settings),
-            settings.safety_margin,
-            chunk_size=settings.chunk_size,
-            key=settings.key(),
-        )
+        yield build_vault(settings, engine, load_backends(settings))
     except VaultError as error:
         fail(str(error))
     finally:
@@ -161,6 +153,7 @@ def upload(
         if (after.st_mtime_ns, after.st_size) != (before.st_mtime_ns, before.st_size):
             vault.delete(file)
             fail(f"{path.name} changed while it was being uploaded. Please try again.")
+        add_thumbnail(vault, file, path)
     parts = len(file.segments)
     typer.echo(
         f"Stored {file.name} as {file.id[:8]}: "
@@ -442,6 +435,22 @@ def restore_index(
         "Files uploaded after that are not listed. Do not run cleanup-orphans if you still "
         "need them: it would delete their data."
     )
+
+
+@app.command()
+def serve(
+    host: Annotated[
+        str, typer.Option(help="Address to listen on. There is no login, so take care.")
+    ] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000,
+) -> None:
+    """Run the web API."""
+    settings = load_settings()
+    api = create_app(settings, load_backends(settings))
+    log_as_json()
+    typer.echo(f"API documentation: http://localhost:{port}/docs")
+    # Requests are logged by the app itself, with their IDs.
+    uvicorn.run(api, host=host, port=port, log_config=None, access_log=False)
 
 
 if __name__ == "__main__":
