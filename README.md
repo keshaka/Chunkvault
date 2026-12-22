@@ -3,9 +3,11 @@
 Pools several Google Drive accounts into one virtual drive. Files are stored whole in one
 account whenever possible and split only when no single account has room.
 
-**Status: phase 5 of 9.** A CLI and a web API store files in real Google Drive accounts, with
-replicas, repair, encryption, thumbnails and video seeking. Docker Compose runs the API with
-PostgreSQL, Prometheus and Grafana. The web interface comes next.
+**Status: phase 6 of 9.** A web interface, a CLI and a web API store files in real Google Drive
+accounts, with replicas, repair, encryption, thumbnails and video seeking. Docker Compose runs
+everything with PostgreSQL, Prometheus and Grafana. CI, Kubernetes and Terraform come next.
+
+![The gallery with photos and a video](docs/gallery.jpg)
 
 To look around without any Google account, start the
 [demo stack](#demo-without-google-accounts).
@@ -107,6 +109,21 @@ To move to a new computer: install chunkvault, copy your `.env` and `credentials
 same Google accounts, then run `restore-metadata`. Account names may differ, as accounts are
 recognised by email address.
 
+## Web interface
+
+Start it with [Docker Compose](#run-with-docker-compose) and open <http://localhost:8088>.
+
+- **Dashboard:** free space in the pool, space and health of each account, and repair.
+- **Files:** search, filter, download and delete. Drop files anywhere on the page to upload them.
+- **Gallery:** photos and videos as thumbnails. Click one for the full picture or the video player.
+  The arrow keys go to the next one.
+
+Before an upload, it asks whether to replicate and encrypt. If the copies do not fit, it says how
+many do and asks before storing fewer. An upload has two steps: your browser sends the file to the
+server, then the server stores it in Google Drive. Keep the page open until both are done.
+
+![The dashboard with four accounts](docs/dashboard.jpg)
+
 ## Web API
 
 ```powershell
@@ -117,11 +134,11 @@ Interactive documentation is at <http://localhost:8000/docs>.
 
 | Request | What it does |
 | --- | --- |
-| `POST /files?name=...` | Stores the request body. Optional: `replicas`, `encrypt`, `strategy`, `accept_fewer`, `upload_id`. |
-| `GET /uploads/{upload_id}` | How much of a running upload has reached Drive. |
+| `POST /files?name=...` | Stores the request body. Optional: `replicas`, `encrypt`, `strategy`, `accept_fewer`, `upload_id`, `background`. |
+| `GET /uploads/{upload_id}` | How much of an upload has reached Drive, and whether it succeeded. |
 | `GET /upload-plan?size=...` | Whether a file would fit, and with how many copies. |
 | `GET /upload-defaults` | Default answers for the upload questions. |
-| `GET /files` | Lists files. Optional: `search`, `type` (such as `image` or `video`), `offset`, `limit`. |
+| `GET /files` | Lists files. Optional: `search`, `type` (such as `image` or `video`, can be repeated), `offset`, `limit`. |
 | `GET /files/{id}` | Details, including which accounts hold each part. |
 | `GET /files/{id}/view`, `/download` | The content, with `Range` support for video seeking. |
 | `GET /files/{id}/thumb` | A WebP preview, at most 300 pixels wide or high. |
@@ -139,6 +156,10 @@ curl.exe -X POST -T photo.jpg "http://localhost:8000/files?name=photo.jpg&replic
 If the copies do not fit, the answer is status 507 with `possible_replicas`. Ask the user, then
 send the file again with `accept_fewer=true`.
 
+With `background=true` and an `upload_id` of your choice, the answer (status 202) comes as soon as
+the server has the whole file. Ask `GET /uploads/{upload_id}` for the result, which is kept for an
+hour. If the server stops before then, the file is not stored and must be sent again.
+
 **There is no login yet.** The server therefore only listens on your own computer. It also rejects
 unknown host names and changes requested by other websites. Do not expose it to a network you do
 not trust.
@@ -152,7 +173,7 @@ Logs are JSON, one line per request, with the ID that is also sent back as `X-Re
 
 ## Run with Docker Compose
 
-This runs the API, PostgreSQL, Prometheus and Grafana. It needs `credentials.json` from the
+This runs the web interface, the API, PostgreSQL, Prometheus and Grafana. It needs `credentials.json` from the
 [Google Cloud setup](#google-cloud-setup), but no Python on your computer.
 
 1. Create the settings file and the folder for tokens. Skip a line if you already have the file or
@@ -189,11 +210,13 @@ This runs the API, PostgreSQL, Prometheus and Grafana. It needs `credentials.jso
 
 | Service | Address |
 | --- | --- |
+| Web interface | <http://localhost:8088> |
 | API | <http://localhost:8001/docs> |
 | Grafana, user `admin` | <http://localhost:3000> |
 | Prometheus | <http://localhost:9090> |
 
-If a port is taken, set `API_PORT`, `GRAFANA_PORT` or `PROMETHEUS_PORT` in `.env`. All of them are
+If a port is taken, set `WEB_PORT`, `API_PORT`, `GRAFANA_PORT` or `PROMETHEUS_PORT` in
+`.env`. All of them are
 only reachable from this computer. Other settings from `config.example.yaml` also go in `.env`, as
 `CHUNKVAULT_<NAME>`; `docker-compose.yml` lists the ones that are passed on.
 
@@ -219,6 +242,7 @@ The whole stack, with four small simulated accounts and its own data:
 docker compose --env-file tests/demo.env up --build
 ```
 
+Then open <http://localhost:8088>.
 The Grafana password is `demo`. Remove everything with
 `docker compose --env-file tests/demo.env down -v`.
 
@@ -285,6 +309,14 @@ accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
 
 ## Design decisions
 
+- **The browser only talks to nginx**, which passes `/api` on to the API. Both share one address, so
+  no cross-origin access has to be opened, and a login can later be added in one place.
+- **nginx streams uploads and downloads** instead of collecting them on its disk first.
+- **The web interface polls for the Drive step of an upload**, so a long upload does not depend on
+  one connection staying open.
+- **Uploads run one after the other**, so each check for free space sees what is really left.
+- **Uploaded web pages and SVG files cannot run scripts.** They are served in a browser sandbox.
+
 - **One Alpine image holds the API and the CLI.** It includes ffmpeg, which is three times smaller
   there than on Debian, and only the Drive part of Google's 100 MB of API descriptions. It is a
   download of about 115 MB.
@@ -340,7 +372,18 @@ black --check .
 mypy
 ```
 
-The tests use SQLite. To run them on PostgreSQL as well:
+The web interface needs Node.js 22 or 24 (newest update). `npm run dev` serves it on <http://localhost:5173> and
+uses the API of `chunkvault serve`. For the API in Docker, set `$env:API_URL = "http://localhost:8001"`.
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Its checks are `npm test`, `npm run lint` and `npm run build`.
+
+The Python tests use SQLite. To run them on PostgreSQL as well:
 
 ```powershell
 docker run -d --rm --name test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine
