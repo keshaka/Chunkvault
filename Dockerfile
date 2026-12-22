@@ -14,7 +14,8 @@ RUN pip install --no-cache-dir --no-deps . && pip uninstall -y pip
 
 FROM python:3.12-alpine
 # ffmpeg creates the preview pictures of videos.
-RUN apk add --no-cache ffmpeg \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ffmpeg \
     && adduser -D -u 1000 chunkvault \
     && install -d -o chunkvault -g chunkvault /data /data/cache /tokens
 COPY --from=build /venv /venv
