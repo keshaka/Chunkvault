@@ -1,0 +1,7 @@
+# Only what the image needs. Secrets can never end up in it by accident.
+*
+!app
+!pyproject.toml
+!README.md
+!requirements.txt
+**/__pycache__
