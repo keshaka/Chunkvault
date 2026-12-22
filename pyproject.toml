@@ -11,18 +11,22 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.13",
     "cryptography>=43",
+    "fastapi>=0.115",
     "google-api-python-client>=2.140",
     "google-auth-httplib2>=0.2",
     "google-auth-oauthlib>=1.2",
+    "pillow>=10.4",
+    "prometheus-client>=0.20",
     "pydantic>=2.7",
     "pydantic-settings[yaml]>=2.4",
     "rich>=13",
     "sqlalchemy>=2.0",
     "typer>=0.12",
+    "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
-dev = ["black>=24", "mypy>=1.11", "pytest>=8", "pytest-cov>=5", "ruff>=0.6"]
+dev = ["black>=24", "httpx2", "mypy>=1.11", "pytest>=8", "pytest-cov>=5", "ruff>=0.6"]
 
 [project.scripts]
 chunkvault = "app.cli.main:app"

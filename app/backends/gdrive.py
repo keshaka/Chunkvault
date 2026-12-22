@@ -32,6 +32,7 @@ from app.backends.base import (
 )
 from app.backends.google_auth import TokenStore
 from app.backends.retry import retry_transient
+from app.core import metrics
 from app.core.streams import StreamSlice
 
 MIB = 1024 * 1024
@@ -209,12 +210,14 @@ class GoogleDriveBackend(StorageBackend):
         return self._call(lambda: request.execute(http=self._http()))
 
     def _call[T](self, send: Callable[[], T]) -> T:
-        def attempt() -> T:
+        def translated() -> T:
             try:
                 return send()
             except RefreshError as error:
                 if error.retryable:
                     raise BackendUnavailableError(f"{self.name}: {error}") from error
+                # Read the token file again next time; the user may have signed in anew.
+                self._credentials = None
                 raise AuthError(self.name, "Google no longer accepts its token") from error
             except HttpError as error:
                 raise self._translate(error) from error
@@ -223,7 +226,18 @@ class GoogleDriveBackend(StorageBackend):
                     f"{self.name}: cannot reach Google Drive ({error})"
                 ) from error
 
-        return retry_transient(attempt, self._sleep)
+        def counted() -> T:
+            try:
+                return translated()
+            except BackendError as error:
+                metrics.DRIVE_ERRORS.labels(self.name, type(error).__name__).inc()
+                raise
+
+        def pause(delay: float) -> None:
+            metrics.DRIVE_RETRIES.labels(self.name).inc()
+            self._sleep(delay)
+
+        return retry_transient(counted, pause)
 
     def _http(self) -> AuthorizedHttp:
         if not hasattr(self._local, "http"):
@@ -234,7 +248,9 @@ class GoogleDriveBackend(StorageBackend):
                 self._credentials = self._tokens.load(self.name)
             if not self._credentials.valid:
                 self._credentials.refresh(Request(transport))  # type: ignore[no-untyped-call]
-                self._tokens.save(self.name, self._credentials)
+                # Do not bring back an account that was disconnected in the meantime.
+                if self._tokens.path(self.name).exists():
+                    self._tokens.save(self.name, self._credentials)
             return AuthorizedHttp(self._credentials, http=transport)
 
     def _translate(self, error: HttpError) -> BackendError:
