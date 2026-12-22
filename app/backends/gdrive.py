@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from http.client import HTTPException
 from typing import Any
 
@@ -27,6 +28,7 @@ from app.backends.base import (
     RateLimitError,
     ReadableStream,
     StorageBackend,
+    StoredObject,
 )
 from app.backends.google_auth import TokenStore
 from app.backends.retry import retry_transient
@@ -105,6 +107,28 @@ class GoogleDriveBackend(StorageBackend):
     def delete(self, remote_id: str) -> None:
         """Delete permanently; objects in the bin would still use up quota."""
         self._execute(self._drive.files().delete(fileId=remote_id))
+
+    def list_objects(self) -> Iterator[StoredObject]:
+        page_token = None
+        while True:
+            page = self._execute(
+                self._drive.files().list(
+                    q=f"'{self._folder()}' in parents and trashed = false",
+                    pageSize=1000,
+                    pageToken=page_token,
+                    fields="nextPageToken,files(id,name,size,createdTime)",
+                )
+            )
+            for item in page["files"]:
+                yield StoredObject(
+                    id=item["id"],
+                    name=item["name"],
+                    size=int(item.get("size", 0)),
+                    created=datetime.fromisoformat(item["createdTime"]),
+                )
+            page_token = page.get("nextPageToken")
+            if not page_token:
+                return
 
     def quota(self) -> Quota:
         quota = self._about()["storageQuota"]

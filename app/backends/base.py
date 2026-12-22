@@ -3,6 +3,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 
@@ -65,6 +66,14 @@ class Quota:
         return max(0, self.limit - self.used)
 
 
+@dataclass(frozen=True)
+class StoredObject:
+    id: str
+    name: str
+    size: int
+    created: datetime
+
+
 class StorageBackend(ABC):
     @abstractmethod
     def put(self, object_id: str, stream: ReadableStream, size: int) -> str:
@@ -76,6 +85,10 @@ class StorageBackend(ABC):
 
     @abstractmethod
     def delete(self, remote_id: str) -> None: ...
+
+    @abstractmethod
+    def list_objects(self) -> Iterator[StoredObject]:
+        """Yield everything the app has stored in this account."""
 
     @abstractmethod
     def quota(self) -> Quota: ...

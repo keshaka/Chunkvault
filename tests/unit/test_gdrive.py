@@ -131,6 +131,17 @@ def test_expired_upload_session(drive: GoogleDriveBackend, api: FakeDriveApi) ->
         put(drive, bytes(6 * MIB))
 
 
+def test_list_objects_follows_pages(drive: GoogleDriveBackend, api: FakeDriveApi) -> None:
+    assert list(drive.list_objects()) == []
+    api.page_size = 2
+    ids = {put(drive, bytes(size)) for size in range(5)}
+    objects = list(drive.list_objects())
+    assert {item.id for item in objects} == ids
+    assert sorted(item.size for item in objects) == [0, 1, 2, 3, 4]
+    assert objects[0].name == "object"
+    assert objects[0].created == datetime(2026, 1, 2, 3, 4, 5, 678000, tzinfo=UTC)
+
+
 def test_quota_and_email(drive: GoogleDriveBackend, api: FakeDriveApi) -> None:
     api.limit = 1000
     put(drive, bytes(300))

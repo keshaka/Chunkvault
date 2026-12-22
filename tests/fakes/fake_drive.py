@@ -1,7 +1,10 @@
 """Directory-backed stand-in for a Google Drive account. Tests and demos only."""
 
+import json
+import os
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app.backends.base import (
@@ -13,6 +16,7 @@ from app.backends.base import (
     QuotaExceededError,
     ReadableStream,
     StorageBackend,
+    StoredObject,
 )
 
 BLOCK_SIZE = 64 * 1024
@@ -25,7 +29,9 @@ class FakeDriveBackend(StorageBackend):
         self.available = True
         self.largest_read = 0
         self._queued_errors: list[BackendError] = []
+        self._put_error: BackendError | None = None
         root.mkdir(parents=True, exist_ok=True)
+        self._names_file = root.with_name(f"{root.name}-names.json")
 
     # Failure injection
 
@@ -33,11 +39,25 @@ class FakeDriveBackend(StorageBackend):
         """Make the next `times` put/get/delete calls raise `error`."""
         self._queued_errors.extend([error] * times)
 
+    def fail_puts_with(self, error: BackendError) -> None:
+        """Make every upload fail from now on."""
+        self._put_error = error
+
     def corrupt(self, remote_id: str) -> None:
         path = self.root / remote_id
         data = bytearray(path.read_bytes())
         data[0] ^= 0xFF
         path.write_bytes(data)
+
+    def age(self, remote_id: str, by: timedelta) -> None:
+        created = (datetime.now() - by).timestamp()
+        os.utime(self.root / remote_id, (created, created))
+
+    def _names(self) -> dict[str, str]:
+        if not self._names_file.exists():
+            return {}
+        names: dict[str, str] = json.loads(self._names_file.read_text(encoding="utf-8"))
+        return names
 
     def object_ids(self) -> list[str]:
         return sorted(p.name for p in self.root.iterdir())
@@ -46,6 +66,8 @@ class FakeDriveBackend(StorageBackend):
 
     def put(self, object_id: str, stream: ReadableStream, size: int) -> str:
         self._check()
+        if self._put_error:
+            raise self._put_error
         if size > self.quota().free:
             raise QuotaExceededError("storageQuotaExceeded")
         remote_id = uuid.uuid4().hex
@@ -62,6 +84,8 @@ class FakeDriveBackend(StorageBackend):
         if remaining:
             path.unlink()
             raise BackendError(f"stream ended {remaining} bytes early")
+        names = self._names() | {remote_id: object_id}
+        self._names_file.write_text(json.dumps(names), encoding="utf-8")
         return remote_id
 
     def get(self, remote_id: str, byte_range: ByteRange | None = None) -> Iterator[bytes]:
@@ -74,6 +98,14 @@ class FakeDriveBackend(StorageBackend):
     def delete(self, remote_id: str) -> None:
         self._check()
         self._existing(remote_id).unlink()
+
+    def list_objects(self) -> Iterator[StoredObject]:
+        self._check()
+        names = self._names()
+        for path in sorted(self.root.iterdir()):
+            stat = path.stat()
+            created = datetime.fromtimestamp(stat.st_mtime, UTC)
+            yield StoredObject(path.name, names.get(path.name, ""), stat.st_size, created)
 
     def quota(self) -> Quota:
         self._check_available()

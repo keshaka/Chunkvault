@@ -32,6 +32,7 @@ def api_error(status: int, reason: str = "") -> Reply:
 class StoredFile:
     metadata: dict[str, Any]
     content: bytes = b""
+    created: str = "2026-01-02T03:04:05.678Z"
 
 
 @dataclass
@@ -51,6 +52,7 @@ class FakeDriveApi(httplib2.Http):  # type: ignore[misc]
         self.requests: list[tuple[str, str]] = []
         self.access_token = "good-token"
         self.refresh_works = True
+        self.page_size = 1000
         self.partial_chunk: int | None = None
         self._failures: list[tuple[str, Reply | Exception]] = []
 
@@ -120,6 +122,23 @@ class FakeDriveApi(httplib2.Http):  # type: ignore[misc]
         return reply(200, {"id": file_id, "size": str(len(content))})
 
     def _list(self, query: dict[str, str]) -> Reply:
+        parent = re.match(r"'(\w+)' in parents", query["q"])
+        if parent:
+            start = int(query.get("pageToken", 0))
+            children = [
+                {
+                    "id": file_id,
+                    "name": file.metadata["name"],
+                    "size": str(len(file.content)),
+                    "createdTime": file.created,
+                }
+                for file_id, file in self.files.items()
+                if parent[1] in file.metadata.get("parents", [])
+            ]
+            page: dict[str, Any] = {"files": children[start : start + self.page_size]}
+            if start + self.page_size < len(children):
+                page["nextPageToken"] = str(start + self.page_size)
+            return reply(200, page)
         quoted = re.search(r"name = '((?:[^'\\]|\\.)*)'", query["q"])
         assert quoted
         name = re.sub(r"\\(.)", r"\1", quoted[1])
