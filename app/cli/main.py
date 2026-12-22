@@ -396,8 +396,15 @@ def cleanup_orphans(
 
 
 @app.command("generate-key")
-def generate_encryption_key() -> None:
+def generate_encryption_key(
+    show: Annotated[
+        bool, typer.Option("--print", help="Print the line for .env instead of saving it.")
+    ] = False,
+) -> None:
     """Create the encryption key and save it in .env."""
+    if show:
+        typer.echo(f"CHUNKVAULT_ENCRYPTION_KEY={generate_key()}")
+        return
     if load_settings().encryption_key:
         fail("a key is already set. Replacing it would make existing encrypted files unreadable.")
     env_file = Path(".env")
@@ -450,7 +457,9 @@ def serve(
     log_as_json()
     typer.echo(f"API documentation: http://localhost:{port}/docs")
     # Requests are logged by the app itself, with their IDs.
-    uvicorn.run(api, host=host, port=port, log_config=None, access_log=False)
+    uvicorn.run(
+        api, host=host, port=port, log_config=None, access_log=False, timeout_graceful_shutdown=20
+    )
 
 
 if __name__ == "__main__":

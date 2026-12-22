@@ -35,9 +35,9 @@ def accounts(tmp_path: Path) -> Accounts:
 
 
 @pytest.fixture
-def settings(tmp_path: Path) -> Settings:
+def settings(database_url: str) -> Settings:
     return Settings(
-        database_url=f"sqlite:///{tmp_path.as_posix()}/api.db",
+        database_url=database_url,
         safety_margin=0,
         encryption_key=generate_key(),
         metadata_backup_hours=0,

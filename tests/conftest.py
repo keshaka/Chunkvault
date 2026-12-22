@@ -1,16 +1,20 @@
 import io
 import os
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, create_engine, make_url, text
 
 from app.core.database import connect
 from app.core.vault import Vault
 from tests.fakes.fake_drive import FakeDriveBackend
 
 Accounts = dict[str, FakeDriveBackend]
+
+# Set this to a PostgreSQL server to run the database tests there instead of on SQLite.
+POSTGRES = os.environ.get("CHUNKVAULT_TEST_POSTGRES")
 
 
 @pytest.fixture(autouse=True)
@@ -23,8 +27,23 @@ def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def engine(tmp_path: Path) -> Iterator[Engine]:
-    engine = connect(f"sqlite:///{tmp_path.as_posix()}/test.db")
+def database_url(tmp_path: Path) -> Iterator[str]:
+    """An empty database."""
+    if not POSTGRES:
+        yield f"sqlite:///{tmp_path.as_posix()}/test.db"
+        return
+    name = f"test_{uuid.uuid4().hex}"
+    server = create_engine(POSTGRES, isolation_level="AUTOCOMMIT")
+    with server.connect() as connection:
+        connection.execute(text(f"CREATE DATABASE {name}"))
+        yield make_url(POSTGRES).set(database=name).render_as_string(hide_password=False)
+        connection.execute(text(f"DROP DATABASE {name} WITH (FORCE)"))
+    server.dispose()
+
+
+@pytest.fixture
+def engine(database_url: str) -> Iterator[Engine]:
+    engine = connect(database_url)
     yield engine
     engine.dispose()
 

@@ -26,7 +26,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["black>=24", "httpx2", "mypy>=1.11", "pytest>=8", "pytest-cov>=5", "ruff>=0.6"]
+postgres = ["psycopg[binary]>=3.2"]
+dev = ["black>=24", "httpx2", "mypy>=1.11", "psycopg[binary]>=3.2", "pytest>=8", "pytest-cov>=5", "ruff>=0.6"]
 
 [project.scripts]
 chunkvault = "app.cli.main:app"

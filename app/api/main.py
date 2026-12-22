@@ -106,7 +106,7 @@ open_router = APIRouter()
 async def upload_file(
     request: Request,
     services: ServicesDep,
-    name: Annotated[str, Query(min_length=1, max_length=1024)],
+    name: Annotated[str, Query(min_length=1, max_length=255)],
     replicas: Annotated[int | None, Query(ge=1)] = None,
     accept_fewer: bool = False,
     encrypt: bool | None = None,
