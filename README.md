@@ -3,9 +3,10 @@
 Pools several Google Drive accounts into one virtual drive. Files are stored whole in one
 account whenever possible and split only when no single account has room.
 
-**Status: phase 6 of 9.** A web interface, a CLI and a web API store files in real Google Drive
+**Status: phase 7 of 9.** A web interface, a CLI and a web API store files in real Google Drive
 accounts, with replicas, repair, encryption, thumbnails and video seeking. Docker Compose runs
-everything with PostgreSQL, Prometheus and Grafana. CI, Kubernetes and Terraform come next.
+everything with PostgreSQL, Prometheus and Grafana. GitHub Actions tests every change and publishes
+the images. Kubernetes and Terraform come next.
 
 ![The gallery with photos and a video](docs/gallery.jpg)
 
@@ -309,6 +310,9 @@ accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
 
 ## Design decisions
 
+- **CI publishes the images it tested**, instead of building them a second time.
+- **CI pins actions and scanners to exact content.** A tag can be moved to other code; a hash cannot.
+  Only the image job may publish packages, and the token is only given to its last step.
 - **The browser only talks to nginx**, which passes `/api` on to the API. Both share one address, so
   no cross-origin access has to be opened, and a login can later be added in one place.
 - **nginx streams uploads and downloads** instead of collecting them on its disk first.
@@ -363,6 +367,29 @@ accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
   CI needs no Google account.
 - **The simulated backend lives in `tests/`** and cannot be selected through configuration.
 
+## Automatic checks
+
+GitHub Actions runs [`ci.yml`](.github/workflows/ci.yml) on every push and pull request. It needs no
+secrets and no Google account.
+
+| Check | What it does |
+| --- | --- |
+| Python lint and types | ruff, black and mypy |
+| Unit, integration, failure injection | The Python tests on SQLite |
+| All tests on PostgreSQL | The same tests on the database that Docker uses |
+| Frontend | eslint, prettier, types, tests and build |
+| Search for secrets | gitleaks, on all commits |
+| Images | Builds both images, tries the whole demo stack, and scans the images with Trivy |
+
+On `main`, once everything has passed, the images that were just tested are published as
+`ghcr.io/<owner>/chunkvault-api` and `chunkvault-frontend`. Their tags are the commit's full SHA and
+`latest`.
+
+**If the Trivy scan fails**, a package in an image has a serious vulnerability with an available
+fix. Building again is often enough, as every build installs Alpine's updates. Otherwise raise the
+version in `frontend/Dockerfile`, `Dockerfile` or `requirements.txt`. This can happen without any
+change to the code.
+
 ## Development
 
 ```powershell
@@ -391,8 +418,15 @@ $env:CHUNKVAULT_TEST_POSTGRES = "postgresql+psycopg://postgres:test@127.0.0.1:55
 pytest
 ```
 
-After changing the dependencies in `pyproject.toml`, update the lock file with
-`uv pip compile pyproject.toml --extra postgres --universal --python-version 3.12 --generate-hashes --no-header -o requirements.txt`.
+To test the running demo stack like CI does, use `bash tests/smoke_stack.sh`.
+
+After changing the dependencies in `pyproject.toml`, update both lock files. The second one adds the
+development tools that CI uses.
+
+```powershell
+uv pip compile pyproject.toml --extra postgres --universal --python-version 3.12 --generate-hashes --no-header -o requirements.txt
+uv pip compile pyproject.toml --extra postgres --extra dev -c requirements.txt --universal --python-version 3.12 --generate-hashes --no-header -o requirements-dev.txt
+```
 
 After changing `app/core/models.py`, create a migration with
 `alembic revision --autogenerate -m "message"`. The app upgrades its database on start.
