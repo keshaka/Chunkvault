@@ -1,0 +1,33 @@
+# Secrets - never commit
+credentials.json
+tokens/
+.env
+*.pem
+
+# Local state
+*.db
+*.db-journal
+cache/
+data/
+config.yaml
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+
+# Node
+node_modules/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars

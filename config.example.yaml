@@ -1,0 +1,40 @@
+# Copy to config.yaml. Environment variables (CHUNKVAULT_<NAME>) take precedence.
+
+# How files are placed across accounts: best_fit keeps files whole where possible,
+# striped always cuts them into chunks of chunk_size.
+placement_strategy: best_fit
+chunk_size: 8MiB
+
+# Default number of copies, each in a different Google account.
+replication_factor: 2
+
+# Space always left free in every account (it is shared with Gmail and Photos).
+safety_margin: 200MiB
+
+# Default answer to "Encrypt this file?" on upload. The key itself is a secret and
+# belongs in .env; create it with: chunkvault generate-key
+encrypt_by_default: false
+
+# How often the server backs up the file index to Drive, if it changed and an encryption
+# key is set. 0 turns this off.
+metadata_backup_hours: 24
+
+# Metadata backups kept in each account; older ones are deleted.
+metadata_backups_to_keep: 7
+
+# OAuth client downloaded from Google Cloud, and where account tokens are kept.
+credentials_file: credentials.json
+token_dir: tokens
+
+# Folder created in each Google Drive to hold the stored objects.
+drive_folder: chunkvault-data
+
+# Local copies of thumbnails and recently viewed files. Encrypted files stay encrypted here.
+cache_dir: cache
+cache_size: 1GiB
+
+# Host names the server answers to. This protects it from malicious websites.
+allowed_hosts: [localhost, 127.0.0.1]
+
+# SQLite for local use; postgresql+psycopg://... in Docker and Kubernetes.
+database_url: sqlite:///data/chunkvault.db

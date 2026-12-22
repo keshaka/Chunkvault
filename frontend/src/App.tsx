@@ -1,0 +1,126 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Dashboard } from "./components/Dashboard";
+import { Files } from "./components/Files";
+import { Gallery } from "./components/Gallery";
+import { UploadDialog } from "./components/UploadDialog";
+import { UploadPanel } from "./components/UploadPanel";
+import { linkTo, useRoute, type Page } from "./route";
+import { isActive, UploadQueue } from "./uploads";
+
+const PAGES: [Page, string][] = [
+  ["dashboard", "Dashboard"],
+  ["files", "Files"],
+  ["gallery", "Gallery"],
+];
+
+export function App() {
+  const { page, openFile } = useRoute();
+  const client = useQueryClient();
+  const [queue] = useState(() => new UploadQueue(() => void client.invalidateQueries()));
+  const { uploads, question } = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
+  const [chosen, setChosen] = useState<File[]>([]);
+  const input = useRef<HTMLInputElement>(null);
+  const dragging = useFileDrop(setChosen);
+  const busy = uploads.some(isActive);
+
+  useEffect(() => {
+    if (!busy) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [busy]);
+
+  return (
+    <>
+      <header className="topbar">
+        <a className="brand" href={linkTo("dashboard")}>
+          <img src="/icon.svg" alt="" width="26" height="26" />
+          <span>chunkvault</span>
+        </a>
+        <nav>
+          {PAGES.map(([id, label]) => (
+            <a key={id} href={linkTo(id)} aria-current={id === page ? "page" : undefined}>
+              {label}
+            </a>
+          ))}
+        </nav>
+        <button className="primary" onClick={() => input.current?.click()}>
+          Upload
+        </button>
+        <input
+          ref={input}
+          type="file"
+          multiple
+          hidden
+          aria-label="Files to upload"
+          onChange={(event) => {
+            setChosen([...(event.target.files ?? [])]);
+            event.target.value = ""; // so the same file can be chosen again
+          }}
+        />
+      </header>
+      <main>
+        {page === "dashboard" && <Dashboard />}
+        {page === "files" && <Files openFile={openFile} />}
+        {page === "gallery" && <Gallery openFile={openFile} />}
+      </main>
+      {chosen.length > 0 && (
+        <UploadDialog
+          files={chosen}
+          onClose={() => {
+            setChosen([]);
+          }}
+          onConfirm={(options) => {
+            queue.add(chosen, options);
+            setChosen([]);
+          }}
+        />
+      )}
+      <UploadPanel uploads={uploads} question={question} queue={queue} />
+      {dragging && <div className="drop-hint">Drop files to upload them</div>}
+    </>
+  );
+}
+
+/** Accepts files dropped anywhere in the window. Returns whether some are being dragged. */
+function useFileDrop(onDrop: (files: File[]) => void): boolean {
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files") ?? false;
+    const over = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      setDragging(true);
+    };
+    const leave = (event: DragEvent) => {
+      if (!event.relatedTarget) setDragging(false); // left the window
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      setDragging(false);
+      onDrop(droppedFiles(event));
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, [onDrop]);
+  return dragging;
+}
+
+/** Leaves out folders, which browsers list as unreadable files. */
+function droppedFiles(event: DragEvent): File[] {
+  return [...(event.dataTransfer?.items ?? [])]
+    .filter((item) => item.kind === "file" && !item.webkitGetAsEntry()?.isDirectory)
+    .flatMap((item) => item.getAsFile() ?? []);
+}
