@@ -15,16 +15,16 @@ from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, CollectorRegistry, 
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import ClientDisconnect
 
-from app.api.jobs import Maintenance, RepairJob, UploadProgress
+from app.api.jobs import Maintenance, RepairJob, Uploads
 from app.api.schemas import (
     AccountInfo,
     FileDetails,
     FilePage,
     Health,
     RepairStatus,
-    TransferProgress,
     UploadDefaults,
     UploadPlan,
+    UploadStatus,
     account_info,
     file_details,
     file_summary,
@@ -56,7 +56,7 @@ class Services:
         self.engine = connect(settings.database_url)
         cache = DiskCache(settings.cache_dir, settings.cache_size)
         self.vault = build_vault(settings, self.engine, backends, cache)
-        self.uploads = UploadProgress()
+        self.uploads = Uploads()
         self.repair = RepairJob(self.vault)
         self.maintenance = Maintenance(self.vault, settings)
         self.metrics = CollectorRegistry()
@@ -105,6 +105,7 @@ open_router = APIRouter()
 )
 async def upload_file(
     request: Request,
+    response: Response,
     services: ServicesDep,
     name: Annotated[str, Query(min_length=1, max_length=255)],
     replicas: Annotated[int | None, Query(ge=1)] = None,
@@ -112,13 +113,17 @@ async def upload_file(
     encrypt: bool | None = None,
     strategy: Strategy | None = None,
     upload_id: UploadId | None = None,
-) -> FileDetails:
+    background: bool = False,
+) -> FileDetails | UploadStatus:
     """Store the request body as a file.
 
     It is first received into a temporary file, because it has to be hashed and may have to
     be sent to Drive several times. With an `upload_id`, `GET /uploads/{upload_id}` reports
-    how much has reached Drive.
+    how much has reached Drive. With `background`, the answer comes as soon as the server has
+    the whole file, and that address then also tells how the upload ended.
     """
+    if background and not upload_id:
+        raise HTTPException(422, "background uploads need an upload_id")
     # Clients may send a path; only the last part is the name.
     name = name.replace("\\", "/").rstrip("/").rpartition("/")[2]
     if not name or not name.isprintable():
@@ -148,17 +153,24 @@ async def upload_file(
         add_thumbnail(services.vault, file, path)
         return services.vault.get(file.id)
 
+    folder = tempfile.TemporaryDirectory(prefix="chunkvault-")
+    path = Path(folder.name) / "upload"
     try:
-        with tempfile.TemporaryDirectory(prefix="chunkvault-") as folder:
-            path = Path(folder) / "upload"
-            await _receive(request, path)
-            return file_details(await run_in_threadpool(store, path))
-    except OSError as error:
-        if error.errno == errno.ENOSPC:
+        await _receive(request, path)
+    except BaseException as error:
+        folder.cleanup()
+        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
             raise HTTPException(507, "the server's own disk is full") from error
         raise
-    finally:
-        services.uploads.finish(upload_id)
+
+    def process() -> File:
+        with folder:
+            return services.uploads.track(upload_id, lambda: store(path))
+
+    if background and upload_id:
+        response.status_code = 202
+        return services.uploads.start(upload_id, process)
+    return file_details(await run_in_threadpool(process))
 
 
 async def _receive(request: Request, path: Path) -> None:
@@ -173,11 +185,12 @@ async def _receive(request: Request, path: Path) -> None:
 
 
 @router.get("/uploads/{upload_id}")
-def upload_progress(upload_id: str, services: ServicesDep) -> TransferProgress:
-    progress = services.uploads.get(upload_id)
-    if progress is None:
-        raise HTTPException(404, "nothing is being sent to Drive under this ID")
-    return progress
+def upload_status(upload_id: str, services: ServicesDep) -> UploadStatus:
+    """Progress and, for an hour afterwards, the outcome."""
+    status = services.uploads.get(upload_id)
+    if status is None:
+        raise HTTPException(404, "no upload is known under this ID")
+    return status
 
 
 @router.get("/upload-plan")
@@ -214,11 +227,13 @@ def upload_defaults(services: ServicesDep) -> UploadDefaults:
 def list_files(
     vault: VaultDep,
     search: str = "",
-    type: Literal["image", "video", "audio", "text", "application"] | None = None,
+    type: Annotated[
+        list[Literal["image", "video", "audio", "text", "application"]], Query()
+    ] = [],  # noqa: B006
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> FilePage:
-    files, total = vault.search(search, type, offset, limit)
+    files, total = vault.search(search, tuple(type), offset, limit)
     return FilePage(items=[file_summary(file) for file in files], total=total)
 
 
@@ -307,6 +322,7 @@ def create_app(settings: Settings, backends: Mapping[str, StorageBackend]) -> Fa
         try:
             yield
         finally:
+            services.uploads.stop()
             await run_in_threadpool(services.maintenance.stop)
             services.engine.dispose()
 

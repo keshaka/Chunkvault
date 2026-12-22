@@ -2,37 +2,99 @@
 
 import logging
 import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
 
-from app.api.schemas import RepairStatus, TransferProgress
+from app.api.schemas import RepairStatus, TransferProgress, UploadStatus
 from app.backends.accounts import ConnectedAccounts
 from app.config import Settings
 from app.core.backup import backup_metadata, index_fingerprint, latest_backup
+from app.core.models import File
+from app.core.placement import InsufficientSpaceError
 from app.core.repair import repair
 from app.core.vault import Vault, VaultError
 
 logger = logging.getLogger(__name__)
 
 REFRESH_SECONDS = 60
+KEEP_FINISHED_SECONDS = 3600
 BACKUP_RETRY = timedelta(minutes=10)
 
 
-class UploadProgress:
-    """Bytes sent to Drive for uploads in progress, by an ID the client chose."""
+class Uploads:
+    """Uploads on their way to Drive, by an ID the client chose."""
 
     def __init__(self) -> None:
-        self._uploads: dict[str, TransferProgress] = {}
+        self._statuses: dict[str, UploadStatus] = {}
+        self._finished: deque[tuple[float, str]] = deque()
+        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="upload")
+
+    def get(self, upload_id: str) -> UploadStatus | None:
+        return self._statuses.get(upload_id)
 
     def update(self, upload_id: str | None, done: int, total: int) -> None:
         if upload_id:
-            self._uploads[upload_id] = TransferProgress(done=done, total=total)
+            self._statuses[upload_id] = UploadStatus(state="storing", done=done, total=total)
 
-    def get(self, upload_id: str) -> TransferProgress | None:
-        return self._uploads.get(upload_id)
+    def track(self, upload_id: str | None, store: Callable[[], File]) -> File:
+        """Run `store` and remember for a while how it ended."""
+        self.update(upload_id, 0, 0)
+        try:
+            file = store()
+        except InsufficientSpaceError as error:
+            self._finish(upload_id, error=str(error), possible_replicas=error.possible_replicas)
+            raise
+        except VaultError as error:
+            self._finish(upload_id, error=str(error))
+            raise
+        except BaseException:
+            self._finish(upload_id, error="internal error")
+            raise
+        self._finish(upload_id, file_id=file.id)
+        return file
 
-    def finish(self, upload_id: str | None) -> None:
-        if upload_id:
-            self._uploads.pop(upload_id, None)
+    def start(self, upload_id: str, process: Callable[[], File]) -> UploadStatus:
+        """Run `process`, which must call `track`, in the background."""
+
+        def run() -> None:
+            try:
+                process()
+            except (InsufficientSpaceError, VaultError) as error:
+                logger.warning("upload failed: %s", error)
+            except Exception:
+                logger.exception("upload failed")
+
+        self.update(upload_id, 0, 0)
+        # Copying the context keeps the request ID in the log.
+        self._pool.submit(copy_context().run, run)
+        return self._statuses[upload_id]
+
+    def stop(self) -> None:
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+    def _finish(
+        self,
+        upload_id: str | None,
+        file_id: str | None = None,
+        error: str | None = None,
+        possible_replicas: int | None = None,
+    ) -> None:
+        if not upload_id:
+            return
+        self._statuses[upload_id] = UploadStatus(
+            state="failed" if error else "done",
+            file_id=file_id,
+            error=error,
+            possible_replicas=possible_replicas,
+        )
+        now = time.monotonic()
+        self._finished.append((now, upload_id))
+        while self._finished[0][0] < now - KEEP_FINISHED_SECONDS:
+            self._statuses.pop(self._finished.popleft()[1], None)
 
 
 class RepairJob:

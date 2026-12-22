@@ -69,6 +69,17 @@ class TransferProgress(BaseModel):
     total: int
 
 
+class UploadStatus(BaseModel):
+    """How far an upload has come on its way from the server to Drive."""
+
+    state: Literal["storing", "done", "failed"]
+    done: int = 0
+    total: int = 0
+    file_id: str | None = None
+    error: str | None = None
+    possible_replicas: int | None = None  # set if fewer copies would have fitted
+
+
 class RepairStatus(BaseModel):
     state: Literal["idle", "running", "done", "failed"]
     progress: TransferProgress | None = None

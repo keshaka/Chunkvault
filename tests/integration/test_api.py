@@ -146,6 +146,7 @@ def test_list_search_and_filter(client: TestClient) -> None:
     assert names(search="%") == ["100%.txt"]
     assert names(type="image") == ["cat.jpg"]
     assert names(type="video", search="dog") == []
+    assert names(type=["image", "video"]) == ["Cats.mp4", "cat.jpg"]
     page = client.get("/files", params={"limit": 1, "offset": 1}).json()
     assert (page["total"], page["items"][0]["name"]) == (3, "Cats.mp4")
 
@@ -197,8 +198,31 @@ def test_upload_progress(client: TestClient, accounts: Accounts) -> None:
     progress = client.get("/uploads/upload-0001").json()
     release.set()
     worker.join()
-    assert progress == {"done": 1000, "total": 2000}  # the first of two copies
-    assert client.get("/uploads/upload-0001").status_code == 404
+    assert (progress["state"], progress["done"], progress["total"]) == ("storing", 1000, 2000)
+    assert client.get("/uploads/upload-0001").json()["state"] == "done"
+    assert client.get("/uploads/upload-0002").status_code == 404
+
+
+def test_background_upload(client: TestClient) -> None:
+    def send(upload_id: str, data: bytes) -> dict[str, Any]:
+        params: dict[str, Any] = {"name": "photo.jpg", "upload_id": upload_id, "background": True}
+        response = client.post("/files", params=params, content=data)
+        assert (response.status_code, response.json()["state"]) == (202, "storing")
+        url = f"/uploads/{upload_id}"
+        wait_for(lambda: client.get(url).json()["state"] != "storing")
+        result: dict[str, Any] = client.get(url).json()
+        return result
+
+    done = send("background-1", picture())
+    assert done["state"] == "done"
+    assert client.get(f"/files/{done['file_id']}").json()["has_thumbnail"]
+
+    failed = send("background-2", bytes(1_500_000))
+    assert (failed["state"], failed["possible_replicas"]) == ("failed", 1)
+    assert "possible" in failed["error"] or "space" in failed["error"]
+
+    params: dict[str, Any] = {"name": "f", "background": True}
+    assert client.post("/files", params=params, content=b"x").status_code == 422
 
 
 def test_parallel_requests(client: TestClient, accounts: Accounts) -> None:

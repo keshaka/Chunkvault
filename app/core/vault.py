@@ -6,7 +6,7 @@ import logging
 import mimetypes
 import os
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -286,17 +286,18 @@ class Vault:
         return file
 
     def search(
-        self, text: str = "", kind: str | None = None, offset: int = 0, limit: int = 50
+        self, text: str = "", kinds: Collection[str] = (), offset: int = 0, limit: int = 50
     ) -> tuple[list[File], int]:
         """Return one page of files, newest first, and the number of all matches.
 
-        `kind` is the first half of a MIME type, such as "image" or "video".
+        `kinds` are first halves of MIME types, such as "image" or "video". None means all.
         """
         query = select(File)
         if text:
             query = query.where(File.name.icontains(text, autoescape=True))
-        if kind:
-            query = query.where(File.mime_type.startswith(f"{kind}/", autoescape=True))
+        if kinds:
+            matches = [File.mime_type.startswith(f"{kind}/", autoescape=True) for kind in kinds]
+            query = query.where(or_(*matches))
         page = query.order_by(File.created_at.desc(), File.id).offset(offset).limit(limit)
         with self.sessions() as session:
             total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
