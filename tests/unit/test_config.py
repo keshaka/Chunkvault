@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import MIB, Settings
+from app.core.crypto import generate_key
 
 
 @pytest.fixture
@@ -31,6 +32,23 @@ def test_rejects_invalid_config(config: Path, text: str) -> None:
         Settings()
 
 
+def test_dotenv_file_is_read_and_may_hold_other_settings(config: Path) -> None:
+    config.write_text("replication_factor: 3")
+    Path(".env").write_text("POSTGRES_PASSWORD=x\nCHUNKVAULT_REPLICATION_FACTOR=5\n")
+    assert Settings().replication_factor == 5
+
+
+def test_encryption_key_is_checked_and_never_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    key = generate_key()
+    monkeypatch.setenv("CHUNKVAULT_ENCRYPTION_KEY", key)
+    assert len(Settings().key() or b"") == 32
+    assert key not in repr(Settings())
+    monkeypatch.setenv("CHUNKVAULT_ENCRYPTION_KEY", "my-bad-secret")
+    with pytest.raises(ValidationError) as caught:
+        Settings()
+    assert "my-bad-secret" not in str(caught.value)
+
+
 def test_example_config_is_valid(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CHUNKVAULT_CONFIG", "config.example.yaml")
+    monkeypatch.setenv("CHUNKVAULT_CONFIG", str(Path(__file__).parents[2] / "config.example.yaml"))
     assert Settings() == Settings(safety_margin=200 * MIB)

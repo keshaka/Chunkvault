@@ -68,6 +68,7 @@ class Segment(Base):
     index: Mapped[int]
     byte_offset: Mapped[int] = mapped_column(BigInteger)
     size: Mapped[int] = mapped_column(BigInteger)
+    # Hash of the bytes as stored, so copies can be checked without the encryption key.
     sha256: Mapped[str] = mapped_column(String(64))
 
     locations: Mapped[list["SegmentLocation"]] = relationship(
