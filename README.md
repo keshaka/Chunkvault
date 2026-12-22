@@ -3,8 +3,9 @@
 Pools several Google Drive accounts into one virtual drive. Files are stored whole in one
 account whenever possible and split only when no single account has room.
 
-**Status: phase 3 of 9.** The CLI stores files in real Google Drive accounts, with replicas,
-repair, encryption and index backups. The web interface and deployment come in later phases.
+**Status: phase 4 of 9.** A CLI and a web API store files in real Google Drive accounts, with
+replicas, repair, encryption, thumbnails and video seeking. The web interface and deployment come
+in later phases.
 
 ## Install
 
@@ -95,13 +96,56 @@ object names and unreadable data. Files that are not encrypted keep their name i
 If an account only shows as unavailable because its sign-in expired, reconnect it before running
 `repair`. Otherwise its files are copied again for nothing.
 
-**Back up the index regularly.** It records which objects make up which file, so without it your
-files cannot be put back together. For now, run `backup-metadata` yourself or from a scheduler;
-the API service in phase 4 will do it on a schedule.
+**Back up the index.** It records which objects make up which file, so without it your files cannot
+be put back together. While `chunkvault serve` runs, it does this every 24 hours if anything
+changed and an encryption key is set. Otherwise run `backup-metadata` yourself.
 
 To move to a new computer: install chunkvault, copy your `.env` and `credentials.json`, connect the
 same Google accounts, then run `restore-metadata`. Account names may differ, as accounts are
 recognised by email address.
+
+## Web API
+
+```powershell
+chunkvault serve
+```
+
+Interactive documentation is at <http://localhost:8000/docs>.
+
+| Request | What it does |
+| --- | --- |
+| `POST /files?name=...` | Stores the request body. Optional: `replicas`, `encrypt`, `strategy`, `accept_fewer`, `upload_id`. |
+| `GET /uploads/{upload_id}` | How much of a running upload has reached Drive. |
+| `GET /upload-plan?size=...` | Whether a file would fit, and with how many copies. |
+| `GET /upload-defaults` | Default answers for the upload questions. |
+| `GET /files` | Lists files. Optional: `search`, `type` (such as `image` or `video`), `offset`, `limit`. |
+| `GET /files/{id}` | Details, including which accounts hold each part. |
+| `GET /files/{id}/view`, `/download` | The content, with `Range` support for video seeking. |
+| `GET /files/{id}/thumb` | A WebP preview, at most 300 pixels wide or high. |
+| `DELETE /files/{id}` | Deletes a file. |
+| `GET /accounts` | Space and health of each account. Add `?refresh=true` to check now. |
+| `POST /repair`, `GET /repair` | Starts a repair in the background, and shows its progress. |
+| `GET /health`, `GET /metrics` | Health check and Prometheus metrics. |
+
+Files are sent as the plain request body, not as a form:
+
+```powershell
+curl.exe -X POST -T photo.jpg "http://localhost:8000/files?name=photo.jpg&replicas=2"
+```
+
+If the copies do not fit, the answer is status 507 with `possible_replicas`. Ask the user, then
+send the file again with `accept_fewer=true`.
+
+**There is no login yet.** The server therefore only listens on your own computer. It also rejects
+unknown host names and changes requested by other websites. Do not expose it to a network you do
+not trust.
+
+Video previews need [ffmpeg](https://ffmpeg.org) on the `PATH`; without it, videos simply have none.
+
+Thumbnails and recently viewed files are kept in `cache/`, up to 1 GiB. If the project is in a
+folder synced by OneDrive or similar, set `cache_dir` to a folder outside it.
+
+Logs are JSON, one line per request, with the ID that is also sent back as `X-Request-ID`.
 
 ## Demo without Google accounts
 
@@ -113,6 +157,7 @@ python -m tests.demo upload photo.jpg
 python -m tests.demo list
 python -m tests.demo download photo.jpg -o copy.jpg
 python -m tests.demo delete photo.jpg
+python -m tests.demo serve
 ```
 
 `upload` asks whether to replicate the file. If the copies do not fit in different accounts,
@@ -163,6 +208,17 @@ accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
   git, but a folder synced by OneDrive or similar still uploads them.
 
 ## Design decisions
+
+- **Uploads reach the server's disk first.** The file must be hashed, and may be sent several
+  times, before it is safe in Drive. The server needs that much temporary space.
+- **Parts up to 16 MB are checked before any byte is sent.** Larger ones are streamed. If a damaged
+  one is found at the end, the connection is cut so the file does not look complete, and the next
+  request uses another copy. Ranges of large unencrypted parts cannot be checked at all;
+  encrypted ones always are.
+- **Thumbnails are stored like file parts**, so replication, repair and backups cover them too.
+- **Account metrics come from the last check**, at most about a minute old, so Prometheus never
+  causes requests to Google.
+- **An empty index is never backed up automatically**, as it would push out the useful backups.
 
 - **Hashes cover the stored bytes.** Copies can be checked and repaired without the encryption key.
 - **Encryption works in 64 KB blocks**, each with its own nonce and with a separate key per part.
