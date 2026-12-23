@@ -82,13 +82,58 @@ test("the dashboard adds up healthy accounts only", async () => {
   expect(await screen.findByRole("heading", { name: "10 GB free" })).toBeTruthy();
   expect(screen.getByText("of 15 GB in 1 account")).toBeTruthy();
   expect(screen.getByText(/1 account is unavailable/)).toBeTruthy();
-  expect(screen.getByText("chunkvault connect-gdrive work")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Sign in to work again" })).toBeTruthy();
 });
 
 test("the dashboard explains how to start without accounts", async () => {
   vi.mocked(api.accounts).mockResolvedValue([]);
   await show("");
   expect(await screen.findByText("No accounts connected yet")).toBeTruthy();
+});
+
+test("adds an account through Google's sign-in", async () => {
+  vi.mocked(api.accounts).mockResolvedValue([]);
+  const signIn = vi.spyOn(api, "signIn").mockRejectedValueOnce(new Error("no client file"));
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const user = await show("");
+  await user.click(await screen.findByRole("button", { name: "Add account" }));
+  await user.type(screen.getByRole("textbox"), "home");
+  const submit = screen.getByRole("button", { name: "Continue to Google" });
+  await user.click(submit);
+  expect((await screen.findByRole("alert")).textContent).toBe("no client file");
+  expect(open).not.toHaveBeenCalled();
+
+  signIn.mockResolvedValue({ url: "https://accounts.google.com/x" });
+  await user.click(submit);
+  const again = await screen.findByRole("link", { name: "Open it again" });
+  expect(again.getAttribute("href")).toBe("https://accounts.google.com/x");
+  expect(signIn).toHaveBeenLastCalledWith("home");
+  expect(open).toHaveBeenCalledWith("https://accounts.google.com/x", "_blank", "noopener");
+
+  vi.mocked(api.accounts).mockResolvedValue([account("home")]);
+  expect(await screen.findByText("home@example.com", {}, { timeout: 4000 })).toBeTruthy();
+});
+
+test("a new account needs a new name", async () => {
+  const signIn = vi.spyOn(api, "signIn");
+  const user = await show("");
+  await user.click(await screen.findByRole("button", { name: "Add account" }));
+  await user.type(screen.getByRole("textbox"), "work");
+  expect(screen.getByText(/named work is already connected/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Continue to Google" }));
+  expect(signIn).not.toHaveBeenCalled();
+});
+
+test("renews a sign-in under the same name", async () => {
+  vi.mocked(api.accounts).mockResolvedValue([account("home"), account("work", { healthy: false })]);
+  vi.spyOn(window, "open").mockReturnValue(null);
+  const signIn = vi
+    .spyOn(api, "signIn")
+    .mockResolvedValue({ url: "https://accounts.google.com/x" });
+  const user = await show("");
+  await user.click(await screen.findByRole("button", { name: "Sign in to work again" }));
+  await user.click(screen.getByRole("button", { name: "Continue to Google" }));
+  expect(signIn).toHaveBeenCalledWith("work");
 });
 
 test("starts a repair and shows its result", async () => {

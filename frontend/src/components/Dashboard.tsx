@@ -3,6 +3,7 @@ import { api, type Account, type RepairStatus } from "../api";
 import { count, formatBytes } from "../format";
 import { linkTo } from "../route";
 import { ErrorMessage, Meter } from "./common";
+import { SignInButton } from "./SignIn";
 
 export function Dashboard() {
   const client = useQueryClient();
@@ -56,14 +57,17 @@ export function Dashboard() {
 
       <div className="section-title">
         <h2>Accounts</h2>
-        <button
-          disabled={refresh.isPending}
-          onClick={() => {
-            refresh.mutate();
-          }}
-        >
-          {refresh.isPending ? "Checking…" : "Check now"}
-        </button>
+        <div className="buttons">
+          <button
+            disabled={refresh.isPending}
+            onClick={() => {
+              refresh.mutate();
+            }}
+          >
+            {refresh.isPending ? "Checking…" : "Check now"}
+          </button>
+          <SignInButton />
+        </div>
       </div>
       {refresh.error && <ErrorMessage error={refresh.error} />}
       <ul className="accounts">
@@ -96,9 +100,10 @@ function AccountCard({ account }: { account: Account }) {
         </span>
       </p>
       {!ok && (
-        <p className="muted">
-          Its sign-in may have expired. Renew it with <code>chunkvault connect-gdrive {name}</code>
-        </p>
+        <div className="renew">
+          <p className="muted">Its sign-in may have expired.</p>
+          <SignInButton name={name} />
+        </div>
       )}
     </li>
   );
@@ -109,9 +114,10 @@ function NoAccounts() {
     <section className="card empty">
       <h1>No accounts connected yet</h1>
       <p>
-        Connect a Google account with <code>chunkvault connect-gdrive personal</code>. The README
-        shows the full command for Docker. New accounts appear here within a minute.
+        chunkvault keeps your files in your own Google Drives. Connect at least two to keep two
+        copies of each file.
       </p>
+      <SignInButton primary />
     </section>
   );
 }
