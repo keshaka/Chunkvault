@@ -140,11 +140,21 @@ jobs:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # GitHub's registry sometimes loses a layer during an upload ("unknown blob").
+          # Another try only sends what is missing.
+          push() {
+            for pause in 15 60 0; do
+              docker push "$1" && return
+              echo "::warning::Pushing $1 failed"
+              sleep "$pause"
+            done
+            return 1
+          }
           for image in chunkvault-api chunkvault-frontend; do
             for tag in "$GITHUB_SHA" latest; do
               target="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$image:$tag"
               docker tag "$image" "$target"
-              docker push --quiet "$target"
+              push "$target"
             done
           done
           docker logout ghcr.io
