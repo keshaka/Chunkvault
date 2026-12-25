@@ -38,15 +38,22 @@ permission, so it can see files it created itself and nothing else in your Drive
 
 ## Connect accounts
 
+In the [web interface](#web-interface), choose **Add account** on the dashboard. Give the account a
+name and sign in to Google in the tab that opens. This needs `credentials.json` on the server, and
+only works if you open chunkvault at `http://localhost`, because Google returns to no other address.
+
+Or use the command line:
+
 ```powershell
 chunkvault connect-gdrive personal
 chunkvault connect-gdrive backup
 chunkvault accounts
 ```
 
-The names are your own labels. Each command opens a browser to sign in. Google warns that the
-app is not verified, because it is your own private app; choose **Continue**. Connect at least
-two accounts to keep two copies of each file.
+The names are your own labels. Each command opens a browser to sign in.
+
+Either way, Google warns that the app is not verified, because it is your own private app; choose
+**Continue**. Connect at least two accounts to keep two copies of each file.
 
 To check that everything works, run `python scripts/smoke_test_real_drive.py`. It uploads, reads
 and deletes two small files (about 6 MB in total) in each account.
@@ -114,7 +121,8 @@ recognised by email address.
 
 Start it with [Docker Compose](#run-with-docker-compose) and open <http://localhost:8088>.
 
-- **Dashboard:** free space in the pool, space and health of each account, and repair.
+- **Dashboard:** free space in the pool, space and health of each account, adding accounts, and
+  repair.
 - **Files:** search, filter, download and delete. Drop files anywhere on the page to upload them.
 - **Gallery:** photos and videos as thumbnails. Click one for the full picture or the video player.
   The arrow keys go to the next one.
@@ -144,6 +152,7 @@ Interactive documentation is at <http://localhost:8000/docs>.
 | `GET /files/{id}/view`, `/download` | The content, with `Range` support for video seeking. |
 | `GET /files/{id}/thumb` | A WebP preview, at most 300 pixels wide or high. |
 | `DELETE /files/{id}` | Deletes a file. |
+| `POST /accounts/{name}/sign-in` | Start connecting a Google account. Returns the address to open. |
 | `GET /accounts` | Space and health of each account. Add `?refresh=true` to check now. |
 | `POST /repair`, `GET /repair` | Starts a repair in the background, and shows its progress. |
 | `GET /health`, `GET /metrics` | Health check and Prometheus metrics. |
@@ -199,8 +208,10 @@ This runs the web interface, the API, PostgreSQL, Prometheus and Grafana. It nee
    docker compose up -d --build
    ```
 
-4. Connect each Google account. Open the printed link in your browser. It returns to port 8765 on
-   this computer, which the command passes on to the container.
+4. Open <http://localhost:8088> and add each Google account there.
+
+   The command line works too. Open the printed link in your browser. It returns to port 8765 on
+   this computer, which the command passes on to the container:
 
    ```powershell
    docker compose run --rm -p 127.0.0.1:8765:8765 api connect-gdrive personal --no-browser --port 8765 --bind 0.0.0.0
@@ -301,7 +312,7 @@ accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
   reports the file as still short of copies.
 
 - **Sign-ins expire after 7 days** while the Google app is in "Testing" status. The account then
-  shows as unavailable; run `connect-gdrive` with the same name to renew it.
+  shows as unavailable; choose **Sign in again** on the dashboard to renew it.
 - **Space is shared.** A free account has 15 GB for Drive, Gmail and Google Photos together.
 - **Drive limits request rates and daily uploads.** Throttled requests are retried with growing
   delays. If that does not help, the upload moves to another account.
@@ -313,6 +324,9 @@ accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
 - **CI publishes the images it tested**, instead of building them a second time.
 - **CI pins actions and scanners to exact content.** A tag can be moved to other code; a hash cannot.
   Only the image job may publish packages, and the token is only given to its last step.
+- **Signing in from the web page keeps the secrets on the server.** The browser only carries
+  Google's one-time code. A sign-in must have been started here within the last 15 minutes and works
+  once, so another website cannot connect an account of its own.
 - **The browser only talks to nginx**, which passes `/api` on to the API. Both share one address, so
   no cross-origin access has to be opened, and a login can later be added in one place.
 - **nginx streams uploads and downloads** instead of collecting them on its disk first.

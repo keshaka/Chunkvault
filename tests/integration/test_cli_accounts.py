@@ -37,7 +37,6 @@ def google(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, FakeDri
             name, tokens, folder, http_factory=factory, sleep=lambda _: None, **options  # type: ignore[arg-type]
         )
 
-    monkeypatch.setattr(main, "GoogleDriveBackend", backend)
     monkeypatch.setattr(bootstrap, "GoogleDriveBackend", backend)
     monkeypatch.setattr(main, "sign_in", lambda *_args, **_options: make_credentials())
     return apis

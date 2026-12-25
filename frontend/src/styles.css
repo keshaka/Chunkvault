@@ -114,9 +114,18 @@ button.link {
   background: none;
 }
 
+input[type="text"] {
+  display: block;
+  width: 100%;
+}
+
 input[type="search"] {
   flex: 1 1 14rem;
   min-width: 0;
+}
+
+input[type="text"],
+input[type="search"] {
   padding: 0.45rem 0.8rem;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -230,6 +239,18 @@ progress {
   margin: 2rem 0 0.75rem;
 }
 
+.buttons {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.renew {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+
 .accounts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
@@ -313,6 +334,10 @@ progress {
   padding: 4rem 1rem;
   text-align: center;
   color: var(--muted);
+}
+
+.empty > button {
+  margin-top: 1.5rem;
 }
 
 .empty h1 {
@@ -459,6 +484,7 @@ dialog {
   color: var(--ink);
   background: var(--surface);
   overflow-wrap: anywhere;
+  text-align: start;
 }
 
 dialog:focus-visible {
@@ -494,6 +520,17 @@ dialog h2 {
 .option small {
   display: block;
   color: var(--muted);
+}
+
+.field {
+  display: block;
+  margin: 1rem 0;
+  font-weight: 600;
+}
+
+.field small {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .actions {
