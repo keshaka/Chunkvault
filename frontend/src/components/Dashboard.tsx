@@ -1,183 +1,143 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type Account, type RepairStatus } from "../api";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { api, type Account } from "../api";
 import { count, formatBytes } from "../format";
+import { FILTERS, type Filter } from "../kinds";
 import { linkTo } from "../route";
-import { ErrorMessage, Meter } from "./common";
-import { SignInButton } from "./SignIn";
+import { ErrorMessage, Meter, Thumbnail } from "./common";
+import { DriveRack } from "./DriveRack";
+import { Icon } from "./Icon";
+import { NoAccounts } from "./NoAccounts";
+import { useAccounts } from "./useAccounts";
 
-export function Dashboard() {
-  const client = useQueryClient();
-  const accounts = useQuery({
-    queryKey: ["accounts"],
-    queryFn: () => api.accounts(),
-    refetchInterval: ({ state }) => (state.status === "error" ? 5000 : 30_000),
-  });
-  const files = useQuery({ queryKey: ["files", "count"], queryFn: () => api.files({ limit: 1 }) });
-  const refresh = useMutation({
-    mutationFn: () => api.accounts(true),
-    onSuccess: (data) => {
-      client.setQueryData(["accounts"], data);
-    },
-  });
+interface Props {
+  onUpload: () => void;
+  onShowKind: (filter: Filter) => void;
+}
 
+export function Dashboard({ onUpload, onShowKind }: Props) {
+  const accounts = useAccounts();
   if (accounts.error) return <ErrorMessage error={accounts.error} />;
   if (!accounts.data) return <p className="muted">Loading…</p>;
   if (accounts.data.length === 0) return <NoAccounts />;
-
-  const usable = accounts.data.filter((account) => account.healthy && account.connected);
-  const sum = (key: "total_bytes" | "used_bytes" | "free_bytes") =>
-    usable.reduce((total, account) => total + account[key], 0);
-  const failing = accounts.data.length - usable.length;
-
   return (
     <>
-      <section className="card pool">
-        <div>
-          <h1>{formatBytes(sum("free_bytes"))} free</h1>
-          <p className="muted">
-            of {formatBytes(sum("total_bytes"))} in {count(usable.length, "account")}
-          </p>
-        </div>
-        <Meter value={sum("used_bytes")} max={sum("total_bytes")} label="Used space in the pool" />
-        <p className="muted">
-          {formatBytes(sum("used_bytes"))} used, including Gmail and Google Photos
-          {files.data && (
-            <>
-              {" · "}
-              <a href={linkTo("files")}>{count(files.data.total, "file")} stored</a>
-            </>
-          )}
-        </p>
-        {failing > 0 && (
-          <p className="warning" role="status">
-            ⚠ {count(failing, "account is", "accounts are")} unavailable and not counted here.
-          </p>
-        )}
-      </section>
-
-      <div className="section-title">
-        <h2>Accounts</h2>
-        <div className="buttons">
-          <button
-            disabled={refresh.isPending}
-            onClick={() => {
-              refresh.mutate();
-            }}
-          >
-            {refresh.isPending ? "Checking…" : "Check now"}
-          </button>
-          <SignInButton />
-        </div>
-      </div>
-      {refresh.error && <ErrorMessage error={refresh.error} />}
-      <ul className="accounts">
-        {accounts.data.map((account) => (
-          <AccountCard key={account.name} account={account} />
-        ))}
-      </ul>
-      <Repair />
+      <Hero accounts={accounts.data} onUpload={onUpload} />
+      <Folders onShowKind={onShowKind} />
     </>
   );
 }
 
-function AccountCard({ account }: { account: Account }) {
-  const { name, email, connected, healthy } = account;
-  const ok = connected && healthy;
+function Hero({ accounts, onUpload }: { accounts: Account[]; onUpload: () => void }) {
+  const usable = accounts.filter((account) => account.healthy && account.connected);
+  const sum = (key: "total_bytes" | "used_bytes" | "free_bytes") =>
+    usable.reduce((total, account) => total + account[key], 0);
+  const failing = accounts.length - usable.length;
   return (
-    <li className="card">
-      <div className="account-head">
-        <h3>{name}</h3>
-        <span className={ok ? "badge ok" : "badge bad"}>
-          {ok ? "✓ OK" : connected ? "✕ Unavailable" : "✕ Not connected"}
-        </span>
-      </div>
-      <p className="muted">{email ?? "No email known"}</p>
-      <Meter value={account.used_bytes} max={account.total_bytes} label={`Used space in ${name}`} />
-      <p>
-        {formatBytes(account.free_bytes)} free{" "}
-        <span className="muted">
-          · {formatBytes(account.used_bytes)} of {formatBytes(account.total_bytes)} used
-        </span>
-      </p>
-      {!ok && (
-        <div className="renew">
-          <p className="muted">Its sign-in may have expired.</p>
-          <SignInButton name={name} />
-        </div>
-      )}
-    </li>
-  );
-}
-
-function NoAccounts() {
-  return (
-    <section className="card empty">
-      <h1>No accounts connected yet</h1>
-      <p>
-        chunkvault keeps your files in your own Google Drives. Connect at least two to keep two
-        copies of each file.
-      </p>
-      <SignInButton primary />
-    </section>
-  );
-}
-
-function Repair() {
-  const client = useQueryClient();
-  const status = useQuery({
-    queryKey: ["repair"],
-    queryFn: api.repairStatus,
-    refetchInterval: ({ state }) => (state.data?.state === "running" ? 1000 : false),
-  });
-  const start = useMutation({
-    mutationFn: api.startRepair,
-    onSettled: () => client.invalidateQueries({ queryKey: ["repair"] }),
-  });
-  const running = status.data?.state === "running" || start.isPending;
-  return (
-    <section className="card repair">
-      <div>
-        <h2>Missing copies</h2>
+    <section className="hero">
+      <div className="hero-text">
+        <h1>{formatBytes(sum("free_bytes"))} free</h1>
+        <p className="lead">of {formatBytes(sum("total_bytes"))} in total</p>
         <p className="muted">
-          If an account is lost for good, repair makes new copies of its files in the others. If
-          only its sign-in expired, renew that first.
+          {formatBytes(sum("used_bytes"))} used, including Gmail and Google Photos.
         </p>
-        {status.data && <RepairResult status={status.data} />}
-        {start.error && <ErrorMessage error={start.error} />}
+        {failing > 0 && (
+          <p className="warning" role="status">
+            ⚠ {count(failing, "account is", "accounts are")} unavailable and not counted here.{" "}
+            <a href={linkTo("accounts")}>Check accounts</a>
+          </p>
+        )}
+        <a className="button primary with-arrow" href={linkTo("files")}>
+          View all files
+          <span>
+            <Icon name="arrow" />
+          </span>
+        </a>
       </div>
-      <button
-        disabled={running}
-        onClick={() => {
-          start.mutate();
-        }}
-      >
-        {running ? "Repairing…" : "Repair files"}
-      </button>
+      <div className="hero-extra">
+        <LatestFile />
+        <button className="upload-ring" aria-label="Upload files" onClick={onUpload}>
+          <svg viewBox="0 0 160 160" aria-hidden="true">
+            <path id="ring" d="M80 80m-66 0a66 66 0 1 1 132 0a66 66 0 1 1-132 0" fill="none" />
+            <text>
+              <textPath href="#ring" textLength="408">
+                DROP FILES HERE - DROP FILES HERE - DROP FILES HERE -{" "}
+              </textPath>
+            </text>
+          </svg>
+          <span>
+            <Icon name="upload" />
+            Upload
+          </span>
+        </button>
+      </div>
+      <div className="hero-drives">
+        <DriveRack used={sum("total_bytes") ? sum("used_bytes") / sum("total_bytes") : 0} />
+        <Meter value={sum("used_bytes")} max={sum("total_bytes")} label="Used space in the pool" />
+      </div>
     </section>
   );
 }
 
-function RepairResult({ status }: { status: RepairStatus }) {
-  const { state, progress, copies_created, incomplete, unreadable } = status;
-  if (state === "running" && progress && progress.total > 0) {
-    return <progress aria-label="Repair" value={progress.done} max={progress.total} />;
+function LatestFile() {
+  const files = useQuery({ queryKey: ["files", "latest"], queryFn: () => api.files({ limit: 1 }) });
+  const [file] = files.data?.items ?? [];
+  if (!file) {
+    return (
+      <div className="latest">
+        <span className="symbol">
+          <Icon name="box" />
+        </span>
+        <strong>{files.data ? "No files yet" : "Latest file"}</strong>
+        <small>{files.data && "Drop some anywhere on this page."}</small>
+      </div>
+    );
   }
-  if (state === "failed") {
-    return <p className="error">The last repair failed. The server log has the details.</p>;
-  }
-  if (state !== "done") return null;
   return (
-    <div role="status">
-      <p>
-        ✓ Last repair: {count(copies_created, "new copy", "new copies")}.
-        {!incomplete.length && !unreadable.length && " All files have their copies."}
-      </p>
-      {incomplete.length > 0 && (
-        <p className="warning">⚠ Still too few accounts or space for: {incomplete.join(", ")}</p>
-      )}
-      {unreadable.length > 0 && (
-        <p className="error">✕ No copy can be reached for: {unreadable.join(", ")}</p>
-      )}
-    </div>
+    <a className="latest" href={linkTo("files", file.id)}>
+      <Thumbnail key={file.id} file={file} />
+      <strong>{file.name}</strong>
+      <small>
+        Latest file. {formatBytes(file.size)}, {count(file.copies, "copy", "copies")}.
+      </small>
+    </a>
+  );
+}
+
+const FOLDERS = [
+  ["Images", "image"],
+  ["Videos", "video"],
+  ["Audio", "audio"],
+  ["Documents", "document"],
+] as const;
+
+function Folders({ onShowKind }: Pick<Props, "onShowKind">) {
+  const totals = useQueries({
+    queries: FOLDERS.map(([filter]) => ({
+      queryKey: ["files", "count", filter],
+      queryFn: () => api.files({ types: FILTERS[filter], limit: 1 }),
+    })),
+  });
+  return (
+    <section>
+      <div className="section-title">
+        <h2>Folders by type</h2>
+      </div>
+      <ul className="folders">
+        {FOLDERS.map(([filter, icon], index) => (
+          <li key={filter}>
+            <a
+              href={linkTo("files")}
+              onClick={() => {
+                onShowKind(filter);
+              }}
+            >
+              <Icon name={icon} />
+              <strong>{filter}</strong>
+              <small>{count(totals[index]?.data?.total ?? 0, "file")}</small>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

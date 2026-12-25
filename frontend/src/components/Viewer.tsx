@@ -5,6 +5,7 @@ import { count, formatBytes, formatDate } from "../format";
 import { linkTo, type Page } from "../route";
 import { DeleteDialog, ErrorMessage } from "./common";
 import { Dialog } from "./Dialog";
+import { Icon } from "./Icon";
 
 interface Props {
   id: string;
@@ -53,9 +54,11 @@ export function Viewer({ id, page, siblings }: Props) {
                   setShowDetails(!showDetails);
                 }}
               >
+                <Icon name="info" />
                 Details
               </button>
               <a className="button" href={api.downloadUrl(id)} download>
+                <Icon name="download" />
                 Download
               </a>
               <button
@@ -63,11 +66,13 @@ export function Viewer({ id, page, siblings }: Props) {
                   setDeleting(true);
                 }}
               >
+                <Icon name="trash" />
                 Delete
               </button>
             </>
           )}
           <button autoFocus onClick={close}>
+            <Icon name="close" />
             Close
           </button>
         </header>
@@ -76,12 +81,12 @@ export function Viewer({ id, page, siblings }: Props) {
           {file.data && <Content key={id} file={file.data} />}
           {previous && (
             <a className="step back" href={linkTo(page, previous)} aria-label="Previous">
-              ‹
+              <Icon name="back" />
             </a>
           )}
           {next && (
             <a className="step forward" href={linkTo(page, next)} aria-label="Next">
-              ›
+              <Icon name="forward" />
             </a>
           )}
         </div>
