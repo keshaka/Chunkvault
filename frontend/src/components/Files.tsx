@@ -1,59 +1,62 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api, type FileKind, type FileSummary } from "../api";
+import { api, type FileSummary } from "../api";
 import { count, formatBytes, formatDate } from "../format";
+import { FILTER_NAMES, FILTERS, type Filter } from "../kinds";
 import { linkTo } from "../route";
 import { DeleteDialog, ErrorMessage, Thumbnail } from "./common";
+import { Icon } from "./Icon";
 import { Viewer } from "./Viewer";
 
 const PAGE_SIZE = 50;
 
-const FILTERS: [string, FileKind[]][] = [
-  ["All", []],
-  ["Images", ["image"]],
-  ["Videos", ["video"]],
-  ["Audio", ["audio"]],
-  ["Documents", ["text", "application"]],
-];
+export interface FilesQuery {
+  text: string;
+  filter: Filter;
+  page: number;
+}
 
-export function Files({ openFile }: { openFile: string | null }) {
-  const [text, setText] = useState("");
+interface Props {
+  openFile: string | null;
+  query: FilesQuery;
+  onQuery: (query: FilesQuery) => void;
+}
+
+export function Files({ openFile, query, onQuery }: Props) {
+  const { text, filter, page } = query;
   const search = useDebounced(text.trim(), 250);
-  const [filter, setFilter] = useState("All");
-  const [page, setPage] = useState(0);
+  const setPage = (page: number) => {
+    onQuery({ ...query, page });
+  };
   const [deleting, setDeleting] = useState<FileSummary | null>(null);
-  const types = FILTERS.find(([label]) => label === filter)?.[1] ?? [];
   const files = useQuery({
     queryKey: ["files", "list", search, filter, page],
-    queryFn: () => api.files({ search, types, offset: page * PAGE_SIZE, limit: PAGE_SIZE }),
+    queryFn: () =>
+      api.files({ search, types: FILTERS[filter], offset: page * PAGE_SIZE, limit: PAGE_SIZE }),
     placeholderData: keepPreviousData,
   });
   const { items = [], total = 0 } = files.data ?? {};
   const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
   // Deleting the only file on the last page would otherwise leave an empty one.
-  if (files.data && !files.isPlaceholderData && page > lastPage) setPage(lastPage);
+  const pastEnd = files.data && !files.isPlaceholderData && page > lastPage;
+  useEffect(() => {
+    if (pastEnd) onQuery({ ...query, page: lastPage });
+  }, [pastEnd, lastPage, query, onQuery]);
 
   return (
     <>
-      <div className="filters">
-        <input
-          type="search"
-          placeholder="Search by name"
-          aria-label="Search by name"
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            setPage(0);
-          }}
-        />
+      <div className="page-head">
+        <div>
+          <h1>Files</h1>
+          {files.data && <p className="muted">{count(total, "file")}</p>}
+        </div>
         <div className="segmented" role="group" aria-label="File type">
-          {FILTERS.map(([label]) => (
+          {FILTER_NAMES.map((label) => (
             <button
               key={label}
               aria-pressed={label === filter}
               onClick={() => {
-                setFilter(label);
-                setPage(0);
+                onQuery({ ...query, filter: label, page: 0 });
               }}
             >
               {label}
@@ -75,9 +78,9 @@ export function Files({ openFile }: { openFile: string | null }) {
           <thead>
             <tr>
               <th>Name</th>
-              <th className="number">Size</th>
+              <th className="wide number">Size</th>
               <th className="wide">Added</th>
-              <th className="wide">Copies</th>
+              <th className="wide">Stored in</th>
               <th>
                 <span className="hidden">Actions</span>
               </th>
@@ -89,30 +92,34 @@ export function Files({ openFile }: { openFile: string | null }) {
                 <td>
                   <a className="file-name" href={linkTo("files", file.id)}>
                     <Thumbnail file={file} />
-                    <span>{file.name}</span>
+                    <span>
+                      {file.name}
+                      <small>{formatBytes(file.size)}</small>
+                    </span>
                   </a>
                 </td>
-                <td className="number">{formatBytes(file.size)}</td>
+                <td className="wide number">{formatBytes(file.size)}</td>
                 <td className="wide">{formatDate(file.created_at)}</td>
                 <td className="wide">
                   <Copies file={file} />
                 </td>
                 <td className="row-actions">
                   <a
-                    className="button"
+                    className="button round"
                     href={api.downloadUrl(file.id)}
                     aria-label={`Download ${file.name}`}
                     download
                   >
-                    Download
+                    <Icon name="download" />
                   </a>
                   <button
+                    className="round"
                     aria-label={`Delete ${file.name}`}
                     onClick={() => {
                       setDeleting(file);
                     }}
                   >
-                    Delete
+                    <Icon name="trash" />
                   </button>
                 </td>
               </tr>
@@ -156,19 +163,27 @@ export function Files({ openFile }: { openFile: string | null }) {
   );
 }
 
-export function Copies({ file }: { file: FileSummary }) {
+function Copies({ file }: { file: FileSummary }) {
   const { copies, wanted_copies: wanted, accounts, encrypted } = file;
   return (
-    <span title={`Stored in ${accounts.join(", ")}`}>
-      {copies < wanted ? (
-        <span className="warning">
-          ⚠ {copies} of {wanted}
+    <div className="copies">
+      {accounts.map((name) => (
+        <span key={name} className="chip">
+          {name}
         </span>
-      ) : (
-        copies
+      ))}
+      {encrypted && (
+        <span className="chip dark">
+          <Icon name="lock" />
+          Encrypted
+        </span>
       )}
-      {encrypted && <span className="muted"> · encrypted</span>}
-    </span>
+      {copies < wanted && (
+        <span className="warning">
+          ⚠ {copies} of {wanted} copies
+        </span>
+      )}
+    </div>
   );
 }
 

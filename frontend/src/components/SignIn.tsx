@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api } from "../api";
 import { ErrorMessage } from "./common";
 import { Dialog } from "./Dialog";
+import { Icon } from "./Icon";
 
 /** Adds an account or, with a `name`, signs in to that one again. */
 export function SignInButton({ name, primary }: { name?: string; primary?: boolean }) {
@@ -16,6 +17,7 @@ export function SignInButton({ name, primary }: { name?: string; primary?: boole
           setOpen(true);
         }}
       >
+        {!name && <Icon name="plus" />}
         {name ? "Sign in again" : "Add account"}
       </button>
       {open && (

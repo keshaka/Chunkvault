@@ -8,7 +8,7 @@ accounts, with replicas, repair, encryption, thumbnails and video seeking. Docke
 everything with PostgreSQL, Prometheus and Grafana. GitHub Actions tests every change and publishes
 the images. Kubernetes and Terraform come next.
 
-![The gallery with photos and a video](docs/gallery.jpg)
+![The gallery with eight photos](docs/gallery.jpg)
 
 To look around without any Google account, start the
 [demo stack](#demo-without-google-accounts).
@@ -38,9 +38,10 @@ permission, so it can see files it created itself and nothing else in your Drive
 
 ## Connect accounts
 
-In the [web interface](#web-interface), choose **Add account** on the dashboard. Give the account a
-name and sign in to Google in the tab that opens. This needs `credentials.json` on the server, and
-only works if you open chunkvault at `http://localhost`, because Google returns to no other address.
+In the [web interface](#web-interface), choose **Add account** on the Accounts page. Give the
+account a name and sign in to Google in the tab that opens. This needs `credentials.json` on
+the server, and only works if you open chunkvault at `http://localhost`, because Google returns to no
+other address.
 
 Or use the command line:
 
@@ -121,17 +122,17 @@ recognised by email address.
 
 Start it with [Docker Compose](#run-with-docker-compose) and open <http://localhost:8088>.
 
-- **Dashboard:** free space in the pool, space and health of each account, adding accounts, and
-  repair.
+- **Dashboard:** free space in the pool, the latest file, and the files by type.
 - **Files:** search, filter, download and delete. Drop files anywhere on the page to upload them.
 - **Gallery:** photos and videos as thumbnails. Click one for the full picture or the video player.
   The arrow keys go to the next one.
+- **Accounts:** space and health of each account, adding accounts, and repair.
 
 Before an upload, it asks whether to replicate and encrypt. If the copies do not fit, it says how
 many do and asks before storing fewer. An upload has two steps: your browser sends the file to the
 server, then the server stores it in Google Drive. Keep the page open until both are done.
 
-![The dashboard with four accounts](docs/dashboard.jpg)
+![The dashboard with the free space, the latest file and the upload button](docs/dashboard.jpg)
 
 ## Web API
 
@@ -312,7 +313,7 @@ accounts in turn. Choose it with `--strategy striped` or in `config.yaml`.
   reports the file as still short of copies.
 
 - **Sign-ins expire after 7 days** while the Google app is in "Testing" status. The account then
-  shows as unavailable; choose **Sign in again** on the dashboard to renew it.
+  shows as unavailable; choose **Sign in again** on the Accounts page to renew it.
 - **Space is shared.** A free account has 15 GB for Drive, Gmail and Google Photos together.
 - **Drive limits request rates and daily uploads.** Throttled requests are retried with growing
   delays. If that does not help, the upload moves to another account.

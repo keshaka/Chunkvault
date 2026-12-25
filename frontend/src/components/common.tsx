@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type FileSummary } from "../api";
 import { Dialog } from "./Dialog";
+import { Icon, type IconName } from "./Icon";
 
 export function ErrorMessage({ error }: { error: Error }) {
   return (
@@ -27,7 +28,17 @@ export function Meter({ value, max, label }: { value: number; max: number; label
   );
 }
 
-const KINDS: Record<string, string> = { image: "🖼️", video: "🎬", audio: "🎵", text: "📄" };
+const KINDS: Record<string, IconName> = {
+  image: "image",
+  video: "video",
+  audio: "audio",
+  text: "document",
+};
+
+function iconFor(type: string): IconName {
+  if (type === "application/pdf") return "document";
+  return KINDS[type.split("/")[0] ?? ""] ?? "box";
+}
 
 /** The preview of an image or video, or a symbol for anything without one. */
 export function Thumbnail({ file }: { file: FileSummary }) {
@@ -36,7 +47,7 @@ export function Thumbnail({ file }: { file: FileSummary }) {
   if (failed || (kind !== "image" && kind !== "video")) {
     return (
       <span className="symbol" aria-hidden="true">
-        {KINDS[kind] ?? "📦"}
+        <Icon name={iconFor(file.mime_type)} />
       </span>
     );
   }
