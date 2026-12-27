@@ -1,45 +1,52 @@
+{{- $name := printf "%s-postgres" .Release.Name }}
 apiVersion: v1
 kind: Service
 metadata:
-  name: postgres
+  name: {{ $name }}
+  labels: {{- include "chunkvault.labels" . | nindent 4 }}
 spec:
   clusterIP: None
   selector:
-    app: postgres
+    app: {{ $name }}
   ports:
     - port: 5432
 ---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: postgres
+  name: {{ $name }}
+  labels: {{- include "chunkvault.labels" . | nindent 4 }}
 spec:
-  serviceName: postgres
+  serviceName: {{ $name }}
   replicas: 1
   selector:
     matchLabels:
-      app: postgres
+      app: {{ $name }}
   template:
     metadata:
       labels:
-        app: postgres
+        app: {{ $name }}
     spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 70
         runAsGroup: 70
         fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgres
-          image: postgres:17-alpine
+          image: {{ .Values.postgres.image }}
           env:
             - name: POSTGRES_USER
               value: chunkvault
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: postgres
-                  key: password
+                  name: {{ .Values.secret }}
+                  key: postgres-password
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
           ports:
@@ -48,16 +55,8 @@ spec:
             exec:
               command: [pg_isready, -h, 127.0.0.1, -U, chunkvault]
             periodSeconds: 5
-          resources:
-            requests:
-              cpu: 100m
-              memory: 128Mi
-            limits:
-              memory: 256Mi
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
+          resources: {{- toYaml .Values.postgres.resources | nindent 12 }}
+          securityContext: {{- include "chunkvault.containerSecurity" . | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
@@ -68,4 +67,4 @@ spec:
         accessModes: [ReadWriteOnce]
         resources:
           requests:
-            storage: 5Gi
+            storage: {{ .Values.postgres.storage }}

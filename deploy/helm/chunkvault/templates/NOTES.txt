@@ -1,0 +1,5 @@
+Open a way in from this computer, then go to http://localhost:8089
+
+  kubectl port-forward --namespace {{ .Release.Namespace }} service/{{ .Release.Name }}-frontend 8089:80
+
+chunkvault has no login. Do not make it reachable from the internet.
