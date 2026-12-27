@@ -22,6 +22,7 @@ from app.api.schemas import (
     FilePage,
     Health,
     RepairStatus,
+    SignIn,
     UploadDefaults,
     UploadPlan,
     UploadStatus,
@@ -29,6 +30,7 @@ from app.api.schemas import (
     file_details,
     file_summary,
 )
+from app.api.sign_in import SignInError, SignIns, result_page
 from app.api.streaming import CACHE_CONTROL, file_response, start_reading
 from app.backends.base import StorageBackend
 from app.bootstrap import build_vault
@@ -58,6 +60,7 @@ class Services:
         self.vault = build_vault(settings, self.engine, backends, cache)
         self.uploads = Uploads()
         self.repair = RepairJob(self.vault)
+        self.sign_ins = SignIns(settings, self.vault)
         self.maintenance = Maintenance(self.vault, settings)
         self.metrics = CollectorRegistry()
         self.metrics.register(VaultCollector(self.vault.sessions))
@@ -286,6 +289,33 @@ def list_accounts(vault: VaultDep, refresh: bool = False) -> list[AccountInfo]:
     """Accounts as of the last check, at most about a minute ago, or now with `refresh`."""
     accounts = vault.refresh_accounts() if refresh else vault.known_accounts()
     return [account_info(account, vault.is_connected(account.name)) for account in accounts]
+
+
+@router.post("/accounts/{name}/sign-in")
+def start_sign_in(name: str, origin: str, services: ServicesDep) -> SignIn:
+    """Connect a Google account under this name, or sign in to it again.
+
+    Open the returned address in the browser. Google then goes to `/api/sign-in` at `origin`,
+    the address of the web interface.
+    """
+    try:
+        return SignIn(url=services.sign_ins.start(name, origin))
+    except SignInError as error:
+        raise HTTPException(409, str(error)) from error
+
+
+@router.get("/sign-in", include_in_schema=False)
+def finish_sign_in(
+    services: ServicesDep, state: str = "", code: str | None = None, error: str | None = None
+) -> Response:
+    """Google sends the browser here after the sign-in."""
+    try:
+        name, email = services.sign_ins.finish(state, code, error)
+    except SignInError as problem:
+        return result_page(
+            "Not connected", f"{str(problem).rstrip('.')}. You can close this tab.", 400
+        )
+    return result_page("Connected", f"{email} is now connected as {name}. You can close this tab.")
 
 
 @router.post("/repair", status_code=202)

@@ -1,8 +1,10 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type FileKind } from "../api";
+import { count } from "../format";
 import { linkTo } from "../route";
 import { ErrorMessage, Thumbnail } from "./common";
+import { Icon } from "./Icon";
 import { Viewer } from "./Viewer";
 
 const PAGE_SIZE = 60;
@@ -24,11 +26,18 @@ export function Gallery({ openFile }: { openFile: string | null }) {
     getNextPageParam: (last, _all, offset) =>
       offset + PAGE_SIZE < last.total ? offset + PAGE_SIZE : undefined,
   });
+  const total = pages.data?.pages[0]?.total;
   const files = pages.data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
     <>
-      <div className="filters">
+      <div className="page-head">
+        <div>
+          <h1>Gallery</h1>
+          {total !== undefined && (
+            <p className="muted">{count(total, "photo or video", "photos and videos")}</p>
+          )}
+        </div>
         <div className="segmented" role="group" aria-label="Show">
           {FILTERS.map(([label]) => (
             <button
@@ -55,7 +64,7 @@ export function Gallery({ openFile }: { openFile: string | null }) {
               <Thumbnail file={file} />
               {file.mime_type.startsWith("video/") && (
                 <span className="play" aria-hidden="true">
-                  ▶
+                  <Icon name="play" />
                 </span>
               )}
             </a>

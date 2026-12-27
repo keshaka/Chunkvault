@@ -15,10 +15,12 @@ class ConnectedAccounts(Mapping[str, StorageBackend]):
         self._backends: dict[str, StorageBackend] = {}
         self.refresh()
 
-    def refresh(self) -> None:
+    def refresh(self, renewed: str | None = None) -> None:
+        """`renewed` is an account that signed in again, so its old token must not be used."""
         # Replaced rather than changed, so other threads can keep iterating.
+        kept = {name: backend for name, backend in self._backends.items() if name != renewed}
         self._backends = {
-            name: self._backends.get(name) or self._create(name) for name in self._tokens.names()
+            name: kept.get(name) or self._create(name) for name in self._tokens.names()
         }
 
     def __getitem__(self, name: str) -> StorageBackend:

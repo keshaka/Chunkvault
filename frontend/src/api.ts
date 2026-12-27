@@ -111,6 +111,13 @@ export const api = {
   },
   file: (id: string) => get<FileDetails>(url(`/files/${id}`)),
   deleteFile: (id: string) => request(url(`/files/${id}`), "DELETE"),
+  /** Returns Google's address, which sends the browser back to this server afterwards. */
+  signIn: async (name: string) => {
+    const address = url(`/accounts/${encodeURIComponent(name)}/sign-in`, {
+      origin: window.location.origin,
+    });
+    return (await (await request(address, "POST")).json()) as { url: string };
+  },
   accounts: (refresh = false) => get<Account[]>(url("/accounts", { refresh })),
   uploadDefaults: () => get<UploadDefaults>(url("/upload-defaults")),
   uploadPlan: (size: number, replicas: number, encrypt: boolean) =>

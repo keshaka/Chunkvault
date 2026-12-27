@@ -80,9 +80,16 @@ test("the dashboard adds up healthy accounts only", async () => {
   vi.mocked(api.accounts).mockResolvedValue([account("home"), account("work", { healthy: false })]);
   await show("");
   expect(await screen.findByRole("heading", { name: "10 GB free" })).toBeTruthy();
-  expect(screen.getByText("of 15 GB in 1 account")).toBeTruthy();
+  expect(screen.getByText("of 15 GB in total")).toBeTruthy();
   expect(screen.getByText(/1 account is unavailable/)).toBeTruthy();
-  expect(screen.getByText("chunkvault connect-gdrive work")).toBeTruthy();
+  expect(screen.queryByText("work@example.com")).toBeNull();
+});
+
+test("the accounts have their own page", async () => {
+  const user = await show("");
+  await user.click(screen.getByRole("link", { name: "Accounts" }));
+  expect(await screen.findByText("home@example.com")).toBeTruthy();
+  expect(screen.getByText("work@example.com")).toBeTruthy();
 });
 
 test("the dashboard explains how to start without accounts", async () => {
@@ -91,9 +98,54 @@ test("the dashboard explains how to start without accounts", async () => {
   expect(await screen.findByText("No accounts connected yet")).toBeTruthy();
 });
 
+test("adds an account through Google's sign-in", async () => {
+  vi.mocked(api.accounts).mockResolvedValue([]);
+  const signIn = vi.spyOn(api, "signIn").mockRejectedValueOnce(new Error("no client file"));
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const user = await show("#/accounts");
+  await user.click(await screen.findByRole("button", { name: "Add account" }));
+  await user.type(screen.getByRole("textbox"), "home");
+  const submit = screen.getByRole("button", { name: "Continue to Google" });
+  await user.click(submit);
+  expect((await screen.findByRole("alert")).textContent).toBe("no client file");
+  expect(open).not.toHaveBeenCalled();
+
+  signIn.mockResolvedValue({ url: "https://accounts.google.com/x" });
+  await user.click(submit);
+  const again = await screen.findByRole("link", { name: "Open it again" });
+  expect(again.getAttribute("href")).toBe("https://accounts.google.com/x");
+  expect(signIn).toHaveBeenLastCalledWith("home");
+  expect(open).toHaveBeenCalledWith("https://accounts.google.com/x", "_blank", "noopener");
+
+  vi.mocked(api.accounts).mockResolvedValue([account("home")]);
+  expect(await screen.findByText("home@example.com", {}, { timeout: 4000 })).toBeTruthy();
+});
+
+test("a new account needs a new name", async () => {
+  const signIn = vi.spyOn(api, "signIn");
+  const user = await show("#/accounts");
+  await user.click(await screen.findByRole("button", { name: "Add account" }));
+  await user.type(screen.getByRole("textbox"), "work");
+  expect(screen.getByText(/named work is already connected/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Continue to Google" }));
+  expect(signIn).not.toHaveBeenCalled();
+});
+
+test("renews a sign-in under the same name", async () => {
+  vi.mocked(api.accounts).mockResolvedValue([account("home"), account("work", { healthy: false })]);
+  vi.spyOn(window, "open").mockReturnValue(null);
+  const signIn = vi
+    .spyOn(api, "signIn")
+    .mockResolvedValue({ url: "https://accounts.google.com/x" });
+  const user = await show("#/accounts");
+  await user.click(await screen.findByRole("button", { name: "Sign in to work again" }));
+  await user.click(screen.getByRole("button", { name: "Continue to Google" }));
+  expect(signIn).toHaveBeenCalledWith("work");
+});
+
 test("starts a repair and shows its result", async () => {
   const start = vi.spyOn(api, "startRepair").mockResolvedValue(new Response());
-  const user = await show("");
+  const user = await show("#/accounts");
   const button = await screen.findByRole("button", { name: "Repair files" });
   vi.mocked(api.repairStatus).mockResolvedValue({
     ...{ state: "done", progress: null, copies_created: 3, incomplete: ["a"], unreadable: [] },
@@ -107,7 +159,7 @@ test("starts a repair and shows its result", async () => {
 test("lists, searches and filters files", async () => {
   const user = await show("#/files");
   expect(await screen.findByText("cat.jpg")).toBeTruthy();
-  expect(screen.getByText("⚠ 1 of 2")).toBeTruthy();
+  expect(screen.getByText("⚠ 1 of 2 copies")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Videos" }));
   await waitFor(() => {
     expect(screen.queryByText("cat.jpg")).toBeNull();
@@ -115,6 +167,24 @@ test("lists, searches and filters files", async () => {
   expect(screen.getByText("dog.mp4")).toBeTruthy();
   await user.type(screen.getByRole("searchbox"), "zebra");
   expect(await screen.findByText("No files match.")).toBeTruthy();
+});
+
+test("a folder on the dashboard shows only its type", async () => {
+  const user = await show("");
+  await user.click(await screen.findByRole("link", { name: /^Videos/ }));
+  expect(await screen.findByText("dog.mp4")).toBeTruthy();
+  expect(screen.queryByText("cat.jpg")).toBeNull();
+  expect(screen.getByRole("button", { name: "Videos" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test("searching from another page opens the files", async () => {
+  const user = await show("#/gallery");
+  await user.type(screen.getByRole("searchbox"), "notes");
+  expect(await screen.findByText("notes.zip")).toBeTruthy();
+  await waitFor(() => {
+    expect(screen.queryByText("cat.jpg")).toBeNull();
+  });
+  expect(window.location.hash).toBe("#/files");
 });
 
 test("deletes only after a confirmation", async () => {

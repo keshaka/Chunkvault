@@ -18,9 +18,8 @@ from rich.table import Table
 
 from app.api.main import create_app
 from app.backends.base import BackendError
-from app.backends.gdrive import GoogleDriveBackend
 from app.backends.google_auth import TokenStore, sign_in
-from app.bootstrap import build_vault
+from app.bootstrap import build_vault, connect_account
 from app.bootstrap import load_backends as load_backends
 from app.config import Settings
 from app.core.backup import backup_metadata, restore_metadata
@@ -292,30 +291,22 @@ def connect_gdrive(
 ) -> None:
     """Connect a Google account, or sign in to it again."""
     settings = load_settings()
-    tokens = TokenStore(settings.token_dir)
     try:
-        token_path = tokens.path(name)
+        TokenStore(settings.token_dir).path(name)
     except ValueError as error:
         fail(str(error))
     if not settings.credentials_file.is_file():
         fail(f"{settings.credentials_file} not found. See 'Google Cloud setup' in README.md.")
     try:
         credentials = sign_in(settings.credentials_file, open_browser=browser, bind=bind, port=port)
-        email = GoogleDriveBackend(
-            name, tokens, settings.drive_folder, credentials=credentials
-        ).email()
-    except BackendError as error:
-        fail(str(error))
     except Exception as error:  # the OAuth libraries raise many unrelated types
         fail(f"sign-in failed: {error}")
 
-    # Two names for one account would put "separate" replicas in the same place.
-    duplicate = next((n for n in tokens.names() if n != name and tokens.email(n) == email), None)
-    if duplicate:
-        fail(f"{email} is already connected as {duplicate}.")
     with open_vault(settings) as vault:
-        vault.register_account(name, email, str(token_path))
-        tokens.save(name, credentials.with_account(email))  # type: ignore[no-untyped-call]
+        try:
+            email = connect_account(settings, vault, name, credentials)
+        except BackendError as error:
+            fail(str(error))
     typer.echo(f"Connected {email} as {name}.")
 
 

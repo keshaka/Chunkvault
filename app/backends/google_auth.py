@@ -7,12 +7,15 @@ from pathlib import Path
 
 from google.auth.exceptions import GoogleAuthError
 from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google_auth_oauthlib.flow import Flow, InstalledAppFlow
 
 from app.backends.base import AuthError
 
 # The app can only see files it created itself.
 SCOPES = ["https://www.googleapis.com/auth/drive.file"]
+
+# Without these Google may omit the refresh token when reconnecting.
+_OPTIONS = {"access_type": "offline", "prompt": "select_account consent"}
 
 
 class TokenStore:
@@ -60,11 +63,19 @@ def sign_in(client_file: Path, *, open_browser: bool, bind: str, port: int) -> C
     """Run the browser sign-in. Google redirects back to http://localhost:<port>."""
     flow = InstalledAppFlow.from_client_secrets_file(str(client_file), SCOPES)
     credentials: Credentials = flow.run_local_server(
-        bind_addr=bind,
-        port=port,
-        open_browser=open_browser,
-        # Without these Google may omit the refresh token when reconnecting.
-        access_type="offline",
-        prompt="select_account consent",
+        bind_addr=bind, port=port, open_browser=open_browser, **_OPTIONS
     )
+    return credentials
+
+
+def start_sign_in(client_file: Path, redirect_uri: str) -> tuple[Flow, str, str]:
+    """Return the sign-in, Google's address for it, and the `state` its answer will carry."""
+    flow = Flow.from_client_secrets_file(str(client_file), SCOPES, redirect_uri=redirect_uri)
+    url, state = flow.authorization_url(**_OPTIONS)
+    return flow, url, state
+
+
+def finish_sign_in(flow: Flow, code: str) -> Credentials:
+    flow.fetch_token(code=code)
+    credentials: Credentials = flow.credentials
     return credentials

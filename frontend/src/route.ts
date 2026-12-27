@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 
-export type Page = "dashboard" | "files" | "gallery";
+const PAGES = ["dashboard", "files", "gallery", "accounts"] as const;
+
+export type Page = (typeof PAGES)[number];
 
 function subscribe(listener: () => void) {
   window.addEventListener("hashchange", listener);
@@ -14,7 +16,7 @@ export function useRoute(): { page: Page; openFile: string | null } {
   const hash = useSyncExternalStore(subscribe, () => window.location.hash);
   const [, page, openFile] = hash.split("/");
   return {
-    page: page === "files" || page === "gallery" ? page : "dashboard",
+    page: PAGES.find((known) => known === page) ?? "dashboard",
     openFile: openFile ?? null,
   };
 }

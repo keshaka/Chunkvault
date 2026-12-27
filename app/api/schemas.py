@@ -56,6 +56,12 @@ class AccountInfo(BaseModel):
     free_bytes: int
 
 
+class SignIn(BaseModel):
+    """Where to sign in to Google."""
+
+    url: str
+
+
 class UploadPlan(BaseModel):
     """Whether an upload would fit, to ask the user before sending any data."""
 

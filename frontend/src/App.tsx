@@ -1,10 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Accounts } from "./components/Accounts";
 import { Dashboard } from "./components/Dashboard";
-import { Files } from "./components/Files";
+import { Files, type FilesQuery } from "./components/Files";
 import { Gallery } from "./components/Gallery";
+import { Icon } from "./components/Icon";
 import { UploadDialog } from "./components/UploadDialog";
 import { UploadPanel } from "./components/UploadPanel";
+import type { Filter } from "./kinds";
 import { linkTo, useRoute, type Page } from "./route";
 import { isActive, UploadQueue } from "./uploads";
 
@@ -12,6 +15,7 @@ const PAGES: [Page, string][] = [
   ["dashboard", "Dashboard"],
   ["files", "Files"],
   ["gallery", "Gallery"],
+  ["accounts", "Accounts"],
 ];
 
 export function App() {
@@ -20,9 +24,14 @@ export function App() {
   const [queue] = useState(() => new UploadQueue(() => void client.invalidateQueries()));
   const { uploads, question } = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
   const [chosen, setChosen] = useState<File[]>([]);
+  const [query, setQuery] = useState<FilesQuery>({ text: "", filter: "All", page: 0 });
   const input = useRef<HTMLInputElement>(null);
   const dragging = useFileDrop(setChosen);
   const busy = uploads.some(isActive);
+
+  useEffect(() => {
+    document.documentElement.scrollTop = 0;
+  }, [page]);
 
   useEffect(() => {
     if (!busy) return;
@@ -35,11 +44,21 @@ export function App() {
     };
   }, [busy]);
 
+  const chooseFiles = () => input.current?.click();
+  const showKind = (filter: Filter) => {
+    setQuery({ text: "", filter, page: 0 });
+  };
+  const search = (text: string) => {
+    const filter = page === "files" ? query.filter : "All";
+    setQuery({ text, filter, page: 0 });
+    if (page !== "files") window.location.hash = linkTo("files");
+  };
+
   return (
-    <>
+    <div className="shell">
       <header className="topbar">
         <a className="brand" href={linkTo("dashboard")}>
-          <img src="/icon.svg" alt="" width="26" height="26" />
+          <img src="/icon.svg" alt="" width="30" height="30" />
           <span>chunkvault</span>
         </a>
         <nav>
@@ -49,8 +68,21 @@ export function App() {
             </a>
           ))}
         </nav>
-        <button className="primary" onClick={() => input.current?.click()}>
-          Upload
+        <label className="search">
+          <Icon name="search" />
+          <input
+            type="search"
+            placeholder="Search"
+            aria-label="Search by name"
+            value={query.text}
+            onChange={(event) => {
+              search(event.target.value);
+            }}
+          />
+        </label>
+        <button className="primary upload" onClick={chooseFiles}>
+          <Icon name="upload" />
+          <span>Upload</span>
         </button>
         <input
           ref={input}
@@ -65,9 +97,10 @@ export function App() {
         />
       </header>
       <main>
-        {page === "dashboard" && <Dashboard />}
-        {page === "files" && <Files openFile={openFile} />}
+        {page === "dashboard" && <Dashboard onUpload={chooseFiles} onShowKind={showKind} />}
+        {page === "files" && <Files openFile={openFile} query={query} onQuery={setQuery} />}
         {page === "gallery" && <Gallery openFile={openFile} />}
+        {page === "accounts" && <Accounts />}
       </main>
       {chosen.length > 0 && (
         <UploadDialog
@@ -82,8 +115,13 @@ export function App() {
         />
       )}
       <UploadPanel uploads={uploads} question={question} queue={queue} />
-      {dragging && <div className="drop-hint">Drop files to upload them</div>}
-    </>
+      {dragging && (
+        <div className="drop-hint">
+          <Icon name="upload" />
+          Drop files to upload them
+        </div>
+      )}
+    </div>
   );
 }
 
