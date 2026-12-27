@@ -1,0 +1,35 @@
+# Images are published by CI for every commit on main, tagged with its full SHA.
+tag: 97d7b2c26d2434b24ccd0aae19877e7049e515ed
+
+# Create this Secret before the installation; see README.md. Its keys:
+#   postgres-password
+#   credentials.json   the Google client file
+#   encryption-key     optional, but without it the file index is not backed up
+secret: chunkvault
+
+api:
+  image: ghcr.io/keshaka/chunkvault-api
+  # Any setting from config.example.yaml, in capitals. Do not put secrets here.
+  settings:
+    # Each installation needs a Drive folder of its own. In a shared folder, cleanup-orphans
+    # would delete the files of the other installation.
+    DRIVE_FOLDER: chunkvault-k8s
+  # Space for uploads on their way to Drive, and for the cache.
+  scratchSize: 3Gi
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {memory: 512Mi}
+
+frontend:
+  image: ghcr.io/keshaka/chunkvault-frontend
+  replicas: 2
+  resources:
+    requests: {cpu: 50m, memory: 32Mi}
+    limits: {memory: 64Mi}
+
+postgres:
+  image: postgres:17-alpine
+  storage: 5Gi
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}

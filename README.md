@@ -3,10 +3,11 @@
 Pools several Google Drive accounts into one virtual drive. Files are stored whole in one
 account whenever possible and split only when no single account has room.
 
-**Status: phase 7 of 9.** A web interface, a CLI and a web API store files in real Google Drive
-accounts, with replicas, repair, encryption, thumbnails and video seeking. Docker Compose runs
-everything with PostgreSQL, Prometheus and Grafana. GitHub Actions tests every change and publishes
-the images. Kubernetes and Terraform come next.
+A web interface, a CLI and a web API store files in real Google Drive accounts, with replicas, repair,
+encryption, thumbnails and video seeking. Docker Compose runs everything on your own computer, with
+PostgreSQL, Prometheus and Grafana. To keep it running while that computer is off, Terraform creates
+a server on AWS and a Helm chart runs chunkvault there on Kubernetes. GitHub Actions tests every
+change and publishes the images.
 
 ![The gallery with eight photos](docs/gallery.jpg)
 
@@ -247,6 +248,141 @@ On Linux, the container must be able to write to `tokens/`. If your user ID is n
 `CHUNKVAULT_UID` and `CHUNKVAULT_GID` in `.env` to the output of `id -u` and `id -g`. The same user
 must be able to read `credentials.json`.
 
+## Run on AWS with Kubernetes
+
+With Docker Compose, chunkvault only works while your computer is on. This moves it to a server:
+Terraform creates the server, and Kubernetes runs the app on it. **For everyday use on one computer,
+Docker Compose is simpler and free.**
+
+```mermaid
+flowchart LR
+  subgraph pc [Your computer]
+    browser[Browser]
+    kubectl[kubectl and Helm]
+  end
+  subgraph aws [AWS, created by Terraform]
+    ssm[Session Manager]
+    subgraph k3s [EC2 server with k3s]
+      frontend[frontend, 2 pods]
+      api[api, 1 pod]
+      postgres[(PostgreSQL)]
+      tokens[(Google sign-ins)]
+    end
+  end
+  drive[Google Drive accounts]
+  ghcr[GitHub image registry]
+  browser --> kubectl -- tunnel --> ssm --> frontend --> api
+  api --> postgres
+  api --> tokens
+  api --> drive
+  ghcr -- images --> k3s
+```
+
+The server accepts no connections from the internet, because chunkvault has no login. You reach it
+through AWS Session Manager, which checks your AWS sign-in.
+
+> **This costs money** unless you have AWS credits: about 3 US cents an hour for each server, even
+> when nobody uses it. Run `terraform destroy` when you are done.
+
+You need [Terraform](https://developer.hashicorp.com/terraform/install),
+[Helm](https://helm.sh/docs/intro/install/), kubectl, and the
+[AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) with its
+[Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html).
+Sign in with `aws login`, and run everything from the project folder.
+
+1. Create the server. For a cluster of three servers, add `-var workers=2` here and to every later
+   `apply`.
+
+   ```powershell
+   terraform -chdir=infra/terraform init
+   terraform -chdir=infra/terraform apply
+   ```
+
+2. After about two minutes, open a session on the server and print the cluster's access file:
+
+   ```powershell
+   aws ssm start-session --region us-east-1 --target (terraform -chdir=infra/terraform output -raw instance_id)
+   ```
+
+   ```bash
+   sudo cat /etc/rancher/k3s/k3s.yaml
+   ```
+
+   Copy the text, type `exit`, and save it. **It gives full control of the cluster**, so keep it
+   private.
+
+   ```powershell
+   Get-Clipboard | Set-Content $HOME\.kube\chunkvault
+   ```
+
+3. In a second terminal, open the tunnel and leave it running. It closes after 20 minutes without
+   use; then start it again.
+
+   ```powershell
+   aws ssm start-session --region us-east-1 --target (terraform -chdir=infra/terraform output -raw instance_id) --document-name AWS-StartPortForwardingSession --parameters "portNumber=6443,localPortNumber=6443"
+   ```
+
+4. In the first terminal, store the secrets. Create the encryption key with
+   `chunkvault generate-key --print` and **keep a copy in a password manager**: destroying the server
+   deletes this one.
+
+   ```powershell
+   $env:KUBECONFIG = "$HOME\.kube\chunkvault"
+   kubectl create namespace chunkvault
+   kubectl config set-context --current --namespace chunkvault
+   kubectl create secret generic chunkvault --from-literal=postgres-password=$([guid]::NewGuid().ToString('N')) --from-literal=encryption-key=YOUR_KEY --from-file=credentials.json
+   ```
+
+5. Install chunkvault and open a way in:
+
+   ```powershell
+   helm install chunkvault deploy/helm/chunkvault --wait
+   kubectl port-forward service/chunkvault-frontend 8089:80
+   ```
+
+6. Open <http://localhost:8089> and add your Google accounts on the Accounts page.
+
+**To update**, take the full SHA of a commit on `main` and run
+`helm upgrade chunkvault deploy/helm/chunkvault --set tag=SHA --wait`. If something is wrong,
+`helm rollback chunkvault` returns to the version before.
+
+**Before `terraform destroy`**, save the file index to Drive, as the database is deleted with the
+server:
+
+```powershell
+kubectl exec deploy/chunkvault-api -- chunkvault backup-metadata
+terraform -chdir=infra/terraform destroy
+```
+
+On the next server, use the same encryption key, add the same Google accounts, and run
+`kubectl exec deploy/chunkvault-api -- chunkvault restore-metadata`.
+
+This installation uses its own Drive folder, `chunkvault-k8s`, so it does not see the files of a copy
+on your computer. Other settings are in
+[`values.yaml`](deploy/helm/chunkvault/values.yaml).
+
+### Why these tools
+
+- **Terraform** writes the network, permissions and servers down as code. They can be deleted after
+  each use and come back exactly the same.
+- **Kubernetes** restarts what fails, replaces the web pods one at a time during an update so the
+  page stays up, and spreads them over several servers. One small app does not need it; Docker Compose
+  on the server would work too. It is here to learn and show how such a setup is run.
+- **k3s** is a complete Kubernetes that fits on a small server. Amazon's managed one costs about 70
+  dollars a month before the first server.
+- **Helm** turns the Kubernetes files into one package that is installed, updated and rolled back as a
+  whole.
+
+### What this setup does not do
+
+- **Three servers do not make it highly available.** The API runs once, and its data and the database
+  sit on one server's disk. If that server fails, chunkvault stops until it is back. Fixing that
+  needs shared storage or a managed database, and several control servers.
+- **The API is briefly unavailable during an update**, as only one may run at a time.
+- **Prometheus and Grafana are only in the Docker Compose version.**
+- **Terraform's state file contains the cluster's join token.** It stays on your computer and is
+  ignored by git. A team would keep it in encrypted shared storage.
+
 ## Demo without Google accounts
 
 The whole stack, with four small simulated accounts and its own data:
@@ -394,7 +530,8 @@ secrets and no Google account.
 | All tests on PostgreSQL | The same tests on the database that Docker uses |
 | Frontend | eslint, prettier, types, tests and build |
 | Search for secrets | gitleaks, on all commits |
-| Images | Builds both images, tries the whole demo stack, and scans the images with Trivy |
+| Terraform and Helm | Checks the files, and plans the servers against a simulated AWS |
+| Images | Builds both images, tries the whole demo stack in Docker Compose and in Kubernetes, and scans the images with Trivy |
 
 On `main`, once everything has passed, the images that were just tested are published as
 `ghcr.io/<owner>/chunkvault-api` and `chunkvault-frontend`. Their tags are the commit's full SHA and
@@ -434,6 +571,9 @@ pytest
 ```
 
 To test the running demo stack like CI does, use `bash tests/smoke_stack.sh`.
+
+For the server and the chart, run `terraform -chdir=infra/terraform test` and
+`helm lint --strict deploy/helm/chunkvault`. Neither needs AWS or a cluster.
 
 After changing the dependencies in `pyproject.toml`, update both lock files. The second one adds the
 development tools that CI uses.

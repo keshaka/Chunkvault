@@ -1,0 +1,2 @@
+# Not a secret: the tag of a public image, which is a commit's SHA.
+88f0d66182a39d9d570595be851346bbb2420d9c:deploy/k8s/api.yaml:generic-api-key:33

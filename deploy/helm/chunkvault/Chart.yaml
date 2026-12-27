@@ -1,0 +1,5 @@
+apiVersion: v2
+name: chunkvault
+description: Pools several Google Drive accounts into one virtual drive
+type: application
+version: 0.1.0

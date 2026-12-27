@@ -1,0 +1,111 @@
+{{- $name := printf "%s-api" .Release.Name }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "chunkvault.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: {{ $name }}
+  ports:
+    - port: 8000
+---
+# The Google sign-ins. The API adds and renews them, so they cannot be a Secret.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-tokens
+  labels: {{- include "chunkvault.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep  # like the database, it survives helm uninstall
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 100Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "chunkvault.labels" . | nindent 4 }}
+spec:
+  # Only one: uploads in progress and the cache live inside the pod.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api
+          image: {{ .Values.api.image }}:{{ .Values.tag }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: CHUNKVAULT_DATABASE_URL
+              value: postgresql+psycopg://chunkvault@{{ .Release.Name }}-postgres/chunkvault
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secret }}
+                  key: postgres-password
+            - name: CHUNKVAULT_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secret }}
+                  key: encryption-key
+                  optional: true
+            {{- range $setting, $value := .Values.api.settings }}
+            - name: CHUNKVAULT_{{ $setting }}
+              value: {{ $value | quote }}
+            {{- end }}
+          ports:
+            - containerPort: 8000
+          startupProbe:
+            httpGet: &health
+              path: /health
+              port: 8000
+              httpHeaders:
+                - name: Host
+                  value: localhost
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: *health
+            timeoutSeconds: 5
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext: {{- include "chunkvault.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tokens
+              mountPath: /tokens
+            - name: credentials
+              mountPath: /run/secrets/credentials.json
+              subPath: credentials.json
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: {{ .Values.api.scratchSize }}
+        - name: tokens
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-tokens
+        - name: credentials
+          secret:
+            secretName: {{ .Values.secret }}
+            items:
+              - key: credentials.json
+                path: credentials.json

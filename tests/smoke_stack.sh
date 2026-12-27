@@ -1,6 +1,8 @@
 #!/bin/sh
 # Checks the running demo stack through nginx, the way a browser uses it. Start it first:
 #   docker compose --env-file tests/demo.env up -d --build --wait
+# For another way of running it, set WEB_PORT, and API_EXEC to a command that runs others in the API's
+# container.
 set -eu
 web=http://127.0.0.1:${WEB_PORT:-8088}
 work=$(mktemp -d)
@@ -20,7 +22,7 @@ cmp "$work/file" "$work/copy" || fail "the download differs from the upload"
 request -r 3000000-3000999 -o "$work/part" "$web/api/files/$id/view"
 tail -c +3000001 "$work/file" | head -c 1000 | cmp - "$work/part" || fail "wrong range"
 
-docker compose --env-file tests/demo.env exec -T api ffmpeg -v error -f lavfi \
+${API_EXEC:-docker compose --env-file tests/demo.env exec -T api} ffmpeg -v error -f lavfi \
     -i testsrc=duration=2 -movflags frag_keyframe+empty_moov -f mp4 pipe:1 > "$work/video.mp4"
 video=$(upload "$work/video.mp4" "video.mp4&replicas=1")
 request -o "$work/thumb" "$web/api/files/$video/thumb"

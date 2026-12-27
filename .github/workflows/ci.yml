@@ -17,6 +17,7 @@ concurrency:
 env:
   GITLEAKS: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
   TRIVY: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  TERRAFORM: hashicorp/terraform:1.16.2@sha256:c3308fcbb530627c102c4c4b993e226b202429084328c3cc505cc2a69342e883
 
 jobs:
   lint:
@@ -104,9 +105,25 @@ jobs:
         with: {persist-credentials: false, fetch-depth: 0} # all commits, not only the last
       - run: docker run --rm -v "$PWD:/repo:ro" "$GITLEAKS" git --no-banner --redact --verbose /repo
 
+  infrastructure:
+    name: Terraform and Helm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: helm lint --strict deploy/helm/chunkvault
+      - name: Check the Terraform files against a simulated AWS
+        run: |
+          terraform() { docker run --rm -v "$PWD/infra/terraform:/infra" -w /infra "$TERRAFORM" "$@"; }
+          terraform fmt -check -diff
+          terraform init -input=false -lockfile=readonly
+          terraform validate
+          terraform test
+
   images:
     name: Images
-    needs: [lint, test, test-postgres, frontend, secrets]
+    needs: [lint, test, test-postgres, frontend, secrets, infrastructure]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -124,6 +141,24 @@ jobs:
       - name: Show the logs
         if: failure()
         run: docker compose --env-file tests/demo.env logs
+      - name: Try the Helm chart on Kubernetes
+        run: |
+          docker compose --env-file tests/demo.env down -v
+          docker build -f tests/demo.Dockerfile -t chunkvault-api:demo tests
+          docker tag chunkvault-frontend chunkvault-frontend:demo
+          kind create cluster --wait 2m
+          kind load docker-image chunkvault-api:demo chunkvault-frontend:demo
+          kubectl create secret generic chunkvault --from-literal=postgres-password=demo \
+            --from-literal=credentials.json={} --from-literal=encryption-key="$KEY"
+          helm install chunkvault deploy/helm/chunkvault --wait --timeout 4m --set tag=demo \
+            --set api.image=chunkvault-api --set frontend.image=chunkvault-frontend
+          kubectl port-forward service/chunkvault-frontend 8089:80 &
+          sleep 3
+          WEB_PORT=8089 API_EXEC="kubectl exec deploy/chunkvault-api --" sh tests/smoke_stack.sh
+        env: {KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="} # protects nothing
+      - name: Show the state of the cluster
+        if: failure()
+        run: kubectl get pods,events; kubectl logs deploy/chunkvault-api
       - name: Scan the API image
         run: &scan |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy:/root/.cache \
