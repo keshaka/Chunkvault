@@ -31,11 +31,27 @@ resource "aws_route_table_association" "main" {
   route_table_id = aws_route_table.main.id
 }
 
-# No incoming rules on purpose: chunkvault has no login.
+# Nothing from the internet on purpose: chunkvault has no login.
 resource "aws_security_group" "server" {
   name        = "chunkvault-server"
   description = "Outgoing traffic only"
   vpc_id      = aws_vpc.main.id
+}
+
+# The servers of the cluster talk to each other.
+resource "aws_vpc_security_group_ingress_rule" "cluster" {
+  for_each = {
+    "Kubernetes API" = { protocol = "tcp", port = 6443 }
+    "kubelet"        = { protocol = "tcp", port = 10250 }
+    "Pod network"    = { protocol = "udp", port = 8472 }
+  }
+
+  security_group_id            = aws_security_group.server.id
+  referenced_security_group_id = aws_security_group.server.id
+  description                  = each.key
+  ip_protocol                  = each.value.protocol
+  from_port                    = each.value.port
+  to_port                      = each.value.port
 }
 
 resource "aws_vpc_security_group_egress_rule" "all" {
